@@ -39,8 +39,9 @@ Provjerite da su sve environment varijable postavljene u Vercel Dashboard:
 
 3. **Testirajte slanje emailova:**
    - Napravite test narudžbu
-   - Provjerite da li email stiže na `info@eko-leventic.hr`
+   - Provjerite da li admin email stiže na `leventic.mario@gmail.com` (CONTACT_EMAIL u `src/lib/siteContact.ts`)
    - Provjerite da li kupac dobiva potvrdu
+   - Resend `from` ostaje `info@eko-leventic.hr` (verificirana domena)
 
 ---
 
@@ -81,15 +82,20 @@ Provjerite da li su sve email adrese ispravne:
 
 #### Potvrda narudžbe:
 - ✅ Ide na: `order.customer.email` (email kupca)
+- ✅ `replyTo`: `leventic.mario@gmail.com` (CONTACT_EMAIL)
 - ✅ Subject: `Potvrda narudžbe #${order.id} - Eko Leventić`
+- ✅ Resend `from`: `info@eko-leventic.hr` (verificirana domena)
 
 #### Obavijest o novoj narudžbi:
-- ✅ Ide na: `info@eko-leventic.hr`
+- ✅ Ide na: `leventic.mario@gmail.com` (CONTACT_EMAIL)
+- ✅ `replyTo`: validirani email kupca
 - ✅ Subject: `Nova narudžba #${order.id} - Eko Leventić`
+- ✅ Resend `from`: `info@eko-leventic.hr` (verificirana domena)
 
 #### Kontakt forma:
-- ✅ Ide na: `info@eko-leventic.hr`
+- ✅ Ide na: `leventic.mario@gmail.com` (CONTACT_EMAIL)
 - ✅ `replyTo`: Email korisnika koji je poslao poruku
+- ✅ Resend `from`: `info@eko-leventic.hr` (verificirana domena)
 
 ---
 
@@ -104,7 +110,7 @@ Provjerite da li su sve email adrese ispravne:
 #### Test 2: Narudžbe
 - [ ] Narudžba se kreira nakon checkouta
 - [ ] Email potvrda se šalje kupcu
-- [ ] Email obavijest se šalje na `info@eko-leventic.hr`
+- [ ] Email obavijest se šalje na `leventic.mario@gmail.com`
 - [ ] Narudžba se prikazuje u admin panelu
 
 #### Test 3: Admin Panel
@@ -116,7 +122,7 @@ Provjerite da li su sve email adrese ispravne:
 
 #### Test 4: Kontakt Forma
 - [ ] Forma se može poslati
-- [ ] Email stiže na `info@eko-leventic.hr`
+- [ ] Email stiže na `leventic.mario@gmail.com`
 - [ ] `replyTo` je postavljen na email korisnika
 
 ---
@@ -230,9 +236,9 @@ Ako nešto ne radi nakon deploya:
 
 ## 📝 Notes
 
-- **Email domain:** Trenutno koristi `onboarding@resend.dev` - **PROMIJENITI!**
+- **Resend from:** `info@eko-leventic.hr` (verificirana domena) – ✅ Zadržano
 - **Test email:** Uklonjen `dgaric1@gmail.com` - ✅ Gotovo
-- **Admin email:** `info@eko-leventic.hr` - ✅ Postavljeno
+- **Admin / kontakt primatelj:** `leventic.mario@gmail.com` (CONTACT_EMAIL) - ✅ Postavljeno
 
 ---
 

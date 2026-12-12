@@ -1,5 +1,10 @@
 import { Resend } from 'resend'
 import type { APIRoute } from 'astro'
+import {
+  CONTACT_EMAIL,
+  RESEND_FROM_CONTACT,
+  validatedReplyTo,
+} from '../../lib/siteContact'
 
 export const POST: APIRoute = async ({ request }) => {
   try {
@@ -53,13 +58,21 @@ export const POST: APIRoute = async ({ request }) => {
 
     const { name, email, subject, message } = body
 
+    const submitterReplyTo = validatedReplyTo(email)
+    if (!submitterReplyTo) {
+      return new Response(
+        JSON.stringify({
+          error: 'Invalid email',
+          details: 'Molimo unesite valjanu email adresu.',
+        }),
+        { status: 400, headers: { 'Content-Type': 'application/json' } }
+      )
+    }
+
     const emailSubject = subject || 'Kontakt sa web stranice - Eko Leventić'
     const emailHtml = generateContactEmailHtml(name, email, subject, message)
 
-    // Email ide na službeni kontakt email
-    const contactEmail = 'info@eko-leventic.hr'
-    
-    console.log('Attempting to send email to:', contactEmail)
+    console.log('Attempting to send email to:', CONTACT_EMAIL)
     console.log('Email subject:', emailSubject)
     
     // Pošalji email kroz Resend
@@ -67,9 +80,9 @@ export const POST: APIRoute = async ({ request }) => {
     let resendResponse
     try {
       resendResponse = await resend.emails.send({
-        from: 'Eko Leventić Web <info@eko-leventic.hr>', // Verificirana domena
-        to: contactEmail, // Email ide na službeni kontakt
-        replyTo: email, // Odgovor ide na email korisnika koji je poslao poruku
+        from: RESEND_FROM_CONTACT, // Verificirana domena – ne Gmail
+        to: CONTACT_EMAIL,
+        replyTo: submitterReplyTo,
         subject: emailSubject,
         html: emailHtml,
       })

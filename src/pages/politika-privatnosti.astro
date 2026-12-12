@@ -1,5 +1,6 @@
 ---
 import Layout from '../layouts/Layout.astro'
+import { CONTACT_EMAIL, contactMailtoHref } from '../lib/siteContact'
 ---
 
 <Layout title="Politika privatnosti - Eko Leventić">
@@ -129,7 +130,7 @@ import Layout from '../layouts/Layout.astro'
           <div class="bg-primary-50 p-4 rounded-lg mt-6">
             <p class="text-gray-700">
               <strong>Zahtjeve slati na:</strong><br/>
-              <a href="mailto:info@eko-leventic.hr" class="text-primary-600 hover:underline">info@eko-leventic.hr</a>
+              <a href={contactMailtoHref} class="text-primary-600 hover:underline">{CONTACT_EMAIL}</a>
             </p>
           </div>
         </div>

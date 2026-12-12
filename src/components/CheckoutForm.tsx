@@ -9,6 +9,7 @@ import {
 } from '../utils/orders'
 import { stripOrderPrefix } from '../utils/orderNumberFormat'
 import { parseCartProductId } from '../utils/cartProductId'
+import { CONTACT_EMAIL } from '../lib/siteContact'
 
 interface CheckoutFormProps {
   onOrderComplete: (orderId: string) => void
@@ -367,7 +368,7 @@ export default function CheckoutForm({ onOrderComplete }: CheckoutFormProps) {
           { apiError: lastApiError },
         )
         alert(
-          'Došlo je do greške prilikom kreiranja narudžbe. Provjerite internetsku vezu i pokušajte ponovno. Ako problem ostane, kontaktirajte nas na info@eko-leventic.hr.',
+          `Došlo je do greške prilikom kreiranja narudžbe. Provjerite internetsku vezu i pokušajte ponovno. Ako problem ostane, kontaktirajte nas na ${CONTACT_EMAIL}.`,
         )
         return
       }
@@ -394,7 +395,7 @@ export default function CheckoutForm({ onOrderComplete }: CheckoutFormProps) {
       const message = error instanceof Error ? error.message : 'Nepoznata greška'
       await reportCheckoutFailure(failurePayload, 'UNEXPECTED_ERROR', message)
       alert(
-        'Došlo je do greške prilikom kreiranja narudžbe. Molimo pokušajte ponovno ili nas kontaktirajte na info@eko-leventic.hr.',
+        `Došlo je do greške prilikom kreiranja narudžbe. Molimo pokušajte ponovno ili nas kontaktirajte na ${CONTACT_EMAIL}.`,
       )
     } finally {
       setIsSubmitting(false)

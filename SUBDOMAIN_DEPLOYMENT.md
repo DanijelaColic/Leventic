@@ -141,20 +141,21 @@ Trebali biste vidjeti novu Astro stranicu.
 
 4. **Kontakt Forma:**
    - [ ] Forma se može poslati
-   - [ ] Email stiže na `info@eko-leventic.hr`
+   - [ ] Email stiže na `leventic.mario@gmail.com`
 
 ---
 
 ## 📧 Email Konfiguracija
 
-**VAŽNO:** Email adrese (`info@eko-leventic.hr`) će raditi i na poddomeni jer su to email adrese, ne URL-ovi.
+**VAŽNO:** Primatelj obavijesti nije vezan uz URL poddomene. Adrese se centralno drže u `src/lib/siteContact.ts`.
 
 Trenutno u kodu:
-- ✅ Kontakt forma → `info@eko-leventic.hr`
-- ✅ Obavijest o narudžbi → `info@eko-leventic.hr`
+- ✅ Kontakt forma → `leventic.mario@gmail.com` (CONTACT_EMAIL)
+- ✅ Obavijest o narudžbi → `leventic.mario@gmail.com` (CONTACT_EMAIL)
 - ✅ Potvrda narudžbe → Email kupca
+- ✅ Resend `from` → `info@eko-leventic.hr` (verificirana domena; ne Gmail)
 
-**Ne trebate mijenjati email adrese!**
+Primatelja mijenjajte samo u `src/lib/siteContact.ts` (`CONTACT_EMAIL`).
 
 ---
 

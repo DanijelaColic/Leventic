@@ -322,7 +322,7 @@ Vrijednost: 123.45.67.89 (IP adresa WordPress hostinga)
 
 4. **Kontakt Forma:**
    - [ ] Forma se može poslati
-   - [ ] Email stiže na `info@eko-leventic.hr`
+   - [ ] Email stiže na `leventic.mario@gmail.com`
 
 5. **Ostale Stranice:**
    - [ ] Početna stranica
@@ -501,8 +501,9 @@ Ako želite potpuno ukloniti poddomenu:
 
 ### 3. Email
 
-- Email adrese (`info@eko-leventic.hr`) će i dalje raditi
-- Email nije vezan za DNS promjene
+- Primatelj obavijesti: `leventic.mario@gmail.com` (`CONTACT_EMAIL` u `src/lib/siteContact.ts`)
+- Resend pošiljatelj (`from`): `info@eko-leventic.hr` – verificirana domena; nije inbox
+- Primatelj nije vezan za DNS promjene web stranice
 - Provjerite da li je Resend domena verificirana (ako koristite Resend)
 
 ### 4. Testiranje

@@ -1,5 +1,6 @@
 ---
 import Layout from '../layouts/Layout.astro'
+import { CONTACT_EMAIL, contactMailtoHref } from '../lib/siteContact'
 ---
 
 <Layout title="Uvjeti korištenja - Eko Leventić">
@@ -22,7 +23,7 @@ import Layout from '../layouts/Layout.astro'
             <p class="text-gray-700">Upisan u Upisnik poljoprivrednika pod MIBPG: 193640</p>
             <p class="text-gray-700">
               E-mail:
-              <a href="mailto:info@eko-leventic.hr" class="text-primary-600 hover:underline">info@eko-leventic.hr</a>
+              <a href={contactMailtoHref} class="text-primary-600 hover:underline">{CONTACT_EMAIL}</a>
             </p>
             <p class="text-gray-700">Telefon: +385 91 736 9919</p>
             <p class="text-gray-700 mt-2">
@@ -85,7 +86,7 @@ import Layout from '../layouts/Layout.astro'
           <p class="text-gray-700 mb-4">Kupac ima pravo na povrat proizvoda sukladno Zakonu o zaštiti potrošača.</p>
           <p class="text-gray-700 mb-4">
             Povrat je moguć u roku od 14 dana od primitka proizvoda, uz prethodnu najavu na: 📩
-            <a href="mailto:info@eko-leventic.hr" class="text-primary-600 hover:underline">info@eko-leventic.hr</a>.
+            <a href={contactMailtoHref} class="text-primary-600 hover:underline">{CONTACT_EMAIL}</a>.
           </p>
           <p class="text-gray-700 mb-2">Proizvod mora biti:</p>
           <ul class="list-disc list-inside text-gray-700 mb-4 space-y-1">

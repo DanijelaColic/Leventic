@@ -1,6 +1,11 @@
 import { Resend } from 'resend'
 import type { APIRoute } from 'astro'
 import { generatePDF417 } from '../../lib/barcodeUtils'
+import {
+  CONTACT_EMAIL,
+  RESEND_FROM_ORDERS,
+  validatedReplyTo,
+} from '../../lib/siteContact'
 
 const resend = new Resend(import.meta.env.RESEND_API_KEY)
 
@@ -41,10 +46,13 @@ export const POST: APIRoute = async ({ request }) => {
       )
     }
 
-    // Pošalji potvrdu narudžbe kupcu
+    const customerReplyTo = validatedReplyTo(order.customer.email)
+
+    // Pošalji potvrdu narudžbe kupcu (to ostaje kupčev email)
     const customerEmailResult = await resend.emails.send({
-      from: 'Eko Leventić <info@eko-leventic.hr>', // Verificirana domena
-      to: order.customer.email, // Samo kupac prima potvrdu narudžbe
+      from: RESEND_FROM_ORDERS, // Verificirana domena – ne Gmail
+      to: order.customer.email,
+      replyTo: CONTACT_EMAIL,
       subject: `Potvrda narudžbe ${order.id} - Eko Leventić`,
       html: customerEmailHtml,
     })
@@ -55,10 +63,10 @@ export const POST: APIRoute = async ({ request }) => {
     }
 
     // Pošalji obavijest o novoj narudžbi adminu
-    const adminEmail = 'info@eko-leventic.hr'
     const adminEmailResult = await resend.emails.send({
-      from: 'Eko Leventić <info@eko-leventic.hr>', // Verificirana domena
-      to: adminEmail, // Admin prima obavijest o novoj narudžbi
+      from: RESEND_FROM_ORDERS, // Verificirana domena – ne Gmail
+      to: CONTACT_EMAIL,
+      ...(customerReplyTo ? { replyTo: customerReplyTo } : {}),
       subject: `Nova narudžba ${order.id} - Eko Leventić`,
       html: adminEmailHtml,
     })
@@ -96,7 +104,7 @@ function generateEmailHtml(order: any): string {
     address: 'Osječka 120, 31431 Čepin',
     model: 'HR00',
     paymentDeadline: 7, // dani
-    contactEmail: 'info@eko-leventic.hr',
+    contactEmail: CONTACT_EMAIL,
     contactPhone: '+385 91 736 9919',
   }
 
@@ -221,7 +229,7 @@ function generateEmailHtml(order: any): string {
 
   <div style="background-color: #dbeafe; border: 2px solid #3b82f6; border-radius: 8px; padding: 20px; margin: 20px 0;">
     <p style="margin: 0; font-size: 15px; color: #1e40af; line-height: 1.6;">
-      Kako bismo Vam robu poslali u najkraćem mogućem roku, molimo da nam potvrdu o plaćanju dostavite na e-mail <strong><a href="mailto:info@eko-leventic.hr" style="color: #1e40af; text-decoration: underline;">info@eko-leventic.hr</a></strong>
+      Kako bismo Vam robu poslali u najkraćem mogućem roku, molimo da nam potvrdu o plaćanju dostavite na e-mail <strong><a href="mailto:${CONTACT_EMAIL}" style="color: #1e40af; text-decoration: underline;">${CONTACT_EMAIL}</a></strong>
     </p>
   </div>
 

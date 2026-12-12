@@ -1,5 +1,6 @@
 import { useEffect, useState, useRef, useCallback } from 'react'
 import { getOrderById, saveOrder, type Order } from '../utils/orders'
+import { CONTACT_EMAIL, contactMailtoHref } from '../lib/siteContact'
 
 interface OrderConfirmationProps {
   orderId: string
@@ -189,7 +190,7 @@ export default function OrderConfirmation({ orderId }: OrderConfirmationProps) {
     address: 'Osječka 120, 31431 Čepin',
     model: 'HR00',
     paymentDeadline: 7, // dani
-    contactEmail: 'info@eko-leventic.hr',
+    contactEmail: CONTACT_EMAIL,
     contactPhone: '+385 91 736 9919',
   }
 
@@ -440,10 +441,10 @@ export default function OrderConfirmation({ orderId }: OrderConfirmationProps) {
                 Kako bismo Vam robu poslali u najkraćem mogućem roku, molimo da nam potvrdu o plaćanju dostavite na e-mail{' '}
                 <strong>
                   <a
-                    href="mailto:info@eko-leventic.hr"
+                    href={contactMailtoHref}
                     className="text-blue-700 hover:text-blue-800 underline"
                   >
-                    info@eko-leventic.hr
+                    {CONTACT_EMAIL}
                   </a>
                 </strong>
               </p>

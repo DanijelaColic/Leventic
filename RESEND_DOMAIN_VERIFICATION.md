@@ -74,3 +74,5 @@ ali to nije dugoročno rješenje.
 Kada je domena verificirana, trebate promijeniti "from" adrese u kodu:
 - `onboarding@resend.dev` → `noreply@eko-leventic.hr` (ili `info@eko-leventic.hr`)
 
+Napomena: `info@eko-leventic.hr` se koristi samo kao Resend **pošiljatelj** (`from` / `RESEND_FROM_EMAIL` u `src/lib/siteContact.ts`). Primatelj admin/kontakt poruka je `leventic.mario@gmail.com` (`CONTACT_EMAIL`).
+

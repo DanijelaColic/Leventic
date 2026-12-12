@@ -1,5 +1,6 @@
 ---
 import Layout from '../layouts/Layout.astro'
+import { CONTACT_EMAIL, contactMailtoHref } from '../lib/siteContact'
 ---
 
 <Layout title="Povrati i reklamacije - Eko Leventić">
@@ -27,8 +28,8 @@ import Layout from '../layouts/Layout.astro'
           <h2 class="text-xl font-semibold text-primary-800 mt-6 mb-3">2. Postupak povrata</h2>
           <p class="text-gray-700 mb-2">
             Kupac treba poslati e-mail na: 
-            <a href="mailto:info@eko-leventic.hr" class="text-primary-600 hover:underline font-medium">
-              info@eko-leventic.hr
+            <a href={contactMailtoHref} class="text-primary-600 hover:underline font-medium">
+              {CONTACT_EMAIL}
             </a>
           </p>
           <p class="text-gray-700 mb-2">U poruku uključiti:</p>
@@ -52,7 +53,7 @@ import Layout from '../layouts/Layout.astro'
           <div class="bg-primary-50 p-4 rounded-lg mt-6">
             <p class="font-semibold text-primary-900 mb-2">Kontakt za reklamacije:</p>
             <p class="text-gray-700">
-              <a href="mailto:info@eko-leventic.hr" class="text-primary-600 hover:underline">info@eko-leventic.hr</a>
+              <a href={contactMailtoHref} class="text-primary-600 hover:underline">{CONTACT_EMAIL}</a>
             </p>
             <p class="text-gray-700">
               <a href="tel:+385917369919" class="text-primary-600 hover:underline">+385 91 736 9919</a>

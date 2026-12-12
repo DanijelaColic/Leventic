@@ -1,5 +1,6 @@
 ---
 import Layout from '../layouts/Layout.astro'
+import { CONTACT_EMAIL, contactMailtoHref } from '../lib/siteContact'
 ---
 
 <Layout title="Kontakt - Eko Leventić">
@@ -126,10 +127,10 @@ import Layout from '../layouts/Layout.astro'
           <p>
             <strong>Email:</strong>{' '}
             <a
-              href="mailto:info@eko-leventic.hr"
+              href={contactMailtoHref}
               class="text-primary-600 hover:text-primary-700 underline"
             >
-              info@eko-leventic.hr
+              {CONTACT_EMAIL}
             </a>
           </p>
           <p>
@@ -172,7 +173,7 @@ import Layout from '../layouts/Layout.astro'
   </Layout>
 </Layout>
 
-<script is:inline>
+<script is:inline define:vars={{ CONTACT_EMAIL, contactMailtoHref }}>
   (function() {
     function initContactForm() {
       const form = document.getElementById('contact-form')
@@ -297,7 +298,7 @@ import Layout from '../layouts/Layout.astro'
           messageDiv.innerHTML = `
             <p class="font-semibold mb-2">✗ Došlo je do greške pri slanju poruke.</p>
             <p class="text-sm mb-2">${errorMessage}</p>
-            <p class="text-sm">Molimo pokušajte ponovno ili kontaktirajte nas direktno na <a href="mailto:info@eko-leventic.hr" class="underline font-semibold">info@eko-leventic.hr</a></p>
+            <p class="text-sm">Molimo pokušajte ponovno ili kontaktirajte nas direktno na <a href="${contactMailtoHref}" class="underline font-semibold">${CONTACT_EMAIL}</a></p>
           `
           messageDiv.classList.remove('hidden')
           
