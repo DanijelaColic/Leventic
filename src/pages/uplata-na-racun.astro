@@ -5,9 +5,12 @@ import AppWrapper from '../components/AppWrapper';
 import { supabaseAdmin } from '../lib/supabase';
 import { generatePDF417 } from '../lib/barcodeUtils';
 import type { DbOrder } from '../lib/supabase';
+import { verifyOrderAccessToken } from '../lib/orderAccess';
+import { stripOrderPrefix } from '../utils/orderNumberFormat';
 
 // Get order_id from URL
 const orderId = Astro.url.searchParams.get('order_id') || Astro.url.searchParams.get('orderId');
+const accessToken = Astro.url.searchParams.get('t');
 
 // Get current year for reference number
 const currentYear = new Date().getFullYear();
@@ -26,7 +29,7 @@ let order: DbOrder | null = null;
 let barcodeData: string | null = null;
 let errorMessage: string | null = null;
 
-if (orderId) {
+if (orderId && verifyOrderAccessToken(orderId, accessToken)) {
   try {
     // Try to find order by order_number (format: ORD-{orderNumber})
     // First try with ORD- prefix
@@ -62,6 +65,10 @@ if (orderId) {
       }
     }
 
+    if (order && !verifyOrderAccessToken(stripOrderPrefix(order.order_number), accessToken)) {
+      order = null;
+    }
+
     // If order found, generate barcode
     if (order) {
       // Extract first and last name from customer_name
@@ -91,6 +98,8 @@ if (orderId) {
     console.error('Error fetching order:', err);
     errorMessage = 'Došlo je do greške pri dohvaćanju narudžbe.';
   }
+} else if (orderId) {
+  errorMessage = 'Link za uplatu nije valjan.';
 } else {
   errorMessage = 'Broj narudžbe nije naveden.';
 }
@@ -120,7 +129,7 @@ const displayOrderNumber = order?.order_number.replace(/^ORD-/, '') || orderId |
               </a>
               {orderId && (
                 <a
-                  href={`/order-confirmation?orderId=${orderId}`}
+                  href={`/order-confirmation?orderId=${orderId}${accessToken ? `&t=${encodeURIComponent(accessToken)}` : ''}`}
                   class="inline-block text-primary-600 hover:text-primary-700 underline"
                 >
                   Povratak na potvrdu narudžbe

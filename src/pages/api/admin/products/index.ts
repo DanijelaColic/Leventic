@@ -1,8 +1,12 @@
 import type { APIRoute } from 'astro'
+import { requireAdmin } from '../../../../lib/adminAuth'
 import { supabaseAdmin } from '../../../../lib/supabase'
 
 // GET - Dohvaćanje svih proizvoda
-export const GET: APIRoute = async () => {
+export const GET: APIRoute = async ({ cookies }) => {
+  const denied = requireAdmin(cookies)
+  if (denied) return denied
+
   try {
     // Provjeri da li su Supabase kredencijali postavljeni
     const supabaseUrl = import.meta.env.PUBLIC_SUPABASE_URL
@@ -53,7 +57,10 @@ export const GET: APIRoute = async () => {
 }
 
 // POST - Dodavanje novog proizvoda
-export const POST: APIRoute = async ({ request }) => {
+export const POST: APIRoute = async ({ request, cookies }) => {
+  const denied = requireAdmin(cookies)
+  if (denied) return denied
+
   try {
     const product = await request.json()
 

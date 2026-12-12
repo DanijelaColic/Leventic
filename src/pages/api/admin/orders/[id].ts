@@ -1,15 +1,36 @@
 import type { APIRoute } from 'astro'
+import { requireAdmin } from '../../../../lib/adminAuth'
 import { supabaseAdmin } from '../../../../lib/supabase'
 
-// PUT - Ažuriranje narudžbe (npr. status)
-export const PUT: APIRoute = async ({ params, request }) => {
+const ORDER_STATUSES = [
+  'pending',
+  'processing',
+  'shipped',
+  'delivered',
+  'cancelled',
+] as const
+
+// PUT - Ažuriranje statusa narudžbe (ostala polja se ne primaju s klijenta)
+export const PUT: APIRoute = async ({ params, request, cookies }) => {
+  const denied = requireAdmin(cookies)
+  if (denied) return denied
+
   try {
     const { id } = params
-    const updates = await request.json()
+    const body = await request.json()
+    const status = body?.status
+    const allowed: readonly string[] = ORDER_STATUSES
+
+    if (typeof status !== 'string' || !allowed.includes(status)) {
+      return new Response(JSON.stringify({ error: 'Nepoznat status narudžbe' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }
 
     const { data, error } = await supabaseAdmin
       .from('orders')
-      .update(updates)
+      .update({ status })
       .eq('id', id)
       .select()
 
@@ -29,7 +50,10 @@ export const PUT: APIRoute = async ({ params, request }) => {
 }
 
 // DELETE - Brisanje narudžbe
-export const DELETE: APIRoute = async ({ params }) => {
+export const DELETE: APIRoute = async ({ params, cookies }) => {
+  const denied = requireAdmin(cookies)
+  if (denied) return denied
+
   try {
     const { id } = params
 

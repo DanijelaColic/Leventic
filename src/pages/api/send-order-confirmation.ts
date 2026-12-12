@@ -6,6 +6,16 @@ import {
   RESEND_FROM_ORDERS,
   validatedReplyTo,
 } from '../../lib/siteContact'
+import { supabaseAdmin, type DbOrder } from '../../lib/supabase'
+import { createOrderAccessToken, verifyOrderAccessToken } from '../../lib/orderAccess'
+import { stripOrderPrefix, toDbOrderNumber } from '../../utils/orderNumberFormat'
+import { escapeHtml } from '../../lib/escapeHtml'
+import {
+  clientIp,
+  rateLimitStatus,
+  recordRateLimitHit,
+  tooManyRequests,
+} from '../../lib/rateLimit'
 
 const resend = new Resend(import.meta.env.RESEND_API_KEY)
 
@@ -18,17 +28,80 @@ const bankDetails = {
   currency: 'EUR',
 }
 
-export const POST: APIRoute = async ({ request }) => {
-  try {
-    const order = await request.json()
+function emailOrderFromDb(db: DbOrder, confirmUrl: string) {
+  const short = stripOrderPrefix(db.order_number)
+  const nameParts = (db.customer_name || '').trim().split(/\s+/)
+  const pickup = Boolean(db.notes?.includes('OSOBNO PREUZIMANJE'))
 
-    // Validacija podataka
-    if (!order.customer?.email || !order.id) {
-      return new Response(
-        JSON.stringify({ error: 'Missing required fields' }),
-        { status: 400, headers: { 'Content-Type': 'application/json' } }
-      )
+  return {
+    id: escapeHtml(short),
+    confirmUrl,
+    createdAt: db.created_at,
+    paymentReference: escapeHtml(short),
+    deliveryMethod: pickup ? 'pickup' : 'delivery',
+    subtotal: Number(db.subtotal) || 0,
+    shipping: Number(db.shipping_cost) || 0,
+    total: Number(db.total) || 0,
+    customer: {
+      firstName: escapeHtml(nameParts[0] || ''),
+      lastName: escapeHtml(nameParts.slice(1).join(' ')),
+      email: escapeHtml(db.customer_email),
+      phone: escapeHtml(db.customer_phone),
+      address: escapeHtml(db.customer_address),
+      city: escapeHtml(db.customer_city),
+      postalCode: escapeHtml(db.customer_postal_code),
+      country: '',
+    },
+    items: (db.items || []).map((item) => ({
+      product: {
+        name: escapeHtml(item.productName),
+        price: Number(item.price) || 0,
+      },
+      quantity: Number(item.quantity) || 0,
+      selectedWeight: item.variant ? escapeHtml(item.variant) : undefined,
+    })),
+  }
+}
+
+export const POST: APIRoute = async ({ request, clientAddress }) => {
+  const ip = clientIp(request, clientAddress)
+  const limitKey = `order-email:${ip}`
+  const windowMs = 15 * 60 * 1000
+  const limited = rateLimitStatus(limitKey, 8, windowMs)
+  if (limited.limited) {
+    return tooManyRequests(limited.retryAfterSec, 'Previše zahtjeva. Pokušajte kasnije.')
+  }
+  recordRateLimitHit(limitKey, windowMs)
+
+  try {
+    const body = await request.json()
+    const orderId = typeof body?.id === 'string' ? body.id : ''
+    const accessToken = typeof body?.accessToken === 'string' ? body.accessToken : ''
+
+    // Sadržaj i primatelj dolaze iz baze, ne iz tijela zahtjeva
+    if (!orderId || !verifyOrderAccessToken(orderId, accessToken)) {
+      return new Response(JSON.stringify({ error: 'Unauthorized' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      })
     }
+
+    const { data: dbOrder, error: dbError } = await supabaseAdmin
+      .from('orders')
+      .select('*')
+      .eq('order_number', toDbOrderNumber(orderId))
+      .single()
+
+    if (dbError || !dbOrder) {
+      return new Response(JSON.stringify({ error: 'Order not found' }), {
+        status: 404,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }
+
+    const shortNumber = stripOrderPrefix(dbOrder.order_number)
+    const confirmUrl = `https://eko-leventic.hr/order-confirmation?orderId=${encodeURIComponent(shortNumber)}&t=${encodeURIComponent(createOrderAccessToken(shortNumber))}`
+    const order = emailOrderFromDb(dbOrder as DbOrder, confirmUrl)
 
     // Generiraj HTML email body za kupca
     const customerEmailHtml = generateEmailHtml(order)
@@ -46,12 +119,12 @@ export const POST: APIRoute = async ({ request }) => {
       )
     }
 
-    const customerReplyTo = validatedReplyTo(order.customer.email)
+    const customerReplyTo = validatedReplyTo(dbOrder.customer_email)
 
-    // Pošalji potvrdu narudžbe kupcu (to ostaje kupčev email)
+    // Primatelj je email spremljen uz narudžbu, ne onaj iz zahtjeva
     const customerEmailResult = await resend.emails.send({
       from: RESEND_FROM_ORDERS, // Verificirana domena – ne Gmail
-      to: order.customer.email,
+      to: dbOrder.customer_email,
       replyTo: CONTACT_EMAIL,
       subject: `Potvrda narudžbe ${order.id} - Eko Leventić`,
       html: customerEmailHtml,
@@ -209,7 +282,7 @@ function generateEmailHtml(order: any): string {
     <p style="margin: 0 0 15px 0; font-weight: bold; color: #6b21a8; font-size: 16px;">📱 QR kod za plaćanje</p>
     <p style="margin: 0 0 15px 0; font-size: 15px; color: #6b21a8;">QR kod za automatsko popunjavanje podataka za plaćanje možete vidjeti na stranici potvrde narudžbe.</p>
     <div style="margin: 15px 0;">
-      <a href="https://eko-leventic.hr/order-confirmation?orderId=${order.id}" style="display: inline-block; background-color: #9333ea; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: bold; font-size: 16px;">Prikaži QR kod za plaćanje</a>
+      <a href="${order.confirmUrl}" style="display: inline-block; background-color: #9333ea; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: bold; font-size: 16px;">Prikaži QR kod za plaćanje</a>
     </div>
     <p style="margin: 15px 0 0 0; font-size: 14px; color: #6b21a8;">Kliknite na gumb iznad da otvorite stranicu s QR kodom koji možete skenirati u vašoj mobilnoj aplikaciji za plaćanje.</p>
   </div>

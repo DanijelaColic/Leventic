@@ -21,11 +21,14 @@ export default function AdminAuth({ onLogin }: AdminAuthProps) {
         body: JSON.stringify({ password }),
       })
 
+      const data = await response.json().catch(() => ({}))
       if (response.ok) {
-        sessionStorage.setItem('admin_auth', 'true')
+        // Sesija je httpOnly cookie koji postavlja server. sessionStorage se više ne koristi.
         onLogin()
       } else {
-        setError('Neispravna lozinka')
+        setError(
+          typeof data.error === 'string' ? data.error : 'Neispravna lozinka',
+        )
       }
     } catch (err) {
       setError('Greška prilikom prijave')

@@ -59,48 +59,36 @@ CREATE INDEX IF NOT EXISTS idx_orders_order_number ON orders(order_number);
 CREATE INDEX IF NOT EXISTS idx_settings_key ON settings(key);
 
 -- 5. Enable Row Level Security (RLS)
+-- Server API koristi service_role (zaobilazi RLS).
+-- Anon/authenticated ne smiju čitati ni pisati orders/settings.
 ALTER TABLE products ENABLE ROW LEVEL SECURITY;
 ALTER TABLE orders ENABLE ROW LEVEL SECURITY;
 ALTER TABLE settings ENABLE ROW LEVEL SECURITY;
 
--- 6. Kreiranje politika - dopuštanje čitanja svima
-CREATE POLICY "Enable read access for all users" ON products
-  FOR SELECT USING (true);
+-- 6. Products: samo javni SELECT (katalog)
+CREATE POLICY "Public read products"
+  ON products
+  FOR SELECT
+  TO anon, authenticated
+  USING (true);
 
-CREATE POLICY "Enable read access for all users" ON orders
-  FOR SELECT USING (true);
+-- 7. Table grants — usklađeno s produkcijom
+REVOKE ALL ON TABLE products FROM PUBLIC;
+REVOKE ALL ON TABLE products FROM anon;
+REVOKE ALL ON TABLE products FROM authenticated;
+GRANT SELECT ON TABLE products TO anon;
+GRANT SELECT ON TABLE products TO authenticated;
 
-CREATE POLICY "Enable read access for all users" ON settings
-  FOR SELECT USING (true);
+REVOKE ALL ON TABLE orders FROM PUBLIC;
+REVOKE ALL ON TABLE orders FROM anon;
+REVOKE ALL ON TABLE orders FROM authenticated;
 
--- 7. Dopuštanje write operacija samo authenticated korisnicima
--- (Admin će koristiti service role key, tako da će moći sve)
-CREATE POLICY "Enable insert for authenticated users only" ON products
-  FOR INSERT WITH CHECK (true);
+REVOKE ALL ON TABLE settings FROM PUBLIC;
+REVOKE ALL ON TABLE settings FROM anon;
+REVOKE ALL ON TABLE settings FROM authenticated;
 
-CREATE POLICY "Enable update for authenticated users only" ON products
-  FOR UPDATE USING (true);
-
-CREATE POLICY "Enable delete for authenticated users only" ON products
-  FOR DELETE USING (true);
-
-CREATE POLICY "Enable insert for authenticated users only" ON orders
-  FOR INSERT WITH CHECK (true);
-
-CREATE POLICY "Enable update for authenticated users only" ON orders
-  FOR UPDATE USING (true);
-
-CREATE POLICY "Enable delete for authenticated users only" ON orders
-  FOR DELETE USING (true);
-
-CREATE POLICY "Enable insert for authenticated users only" ON settings
-  FOR INSERT WITH CHECK (true);
-
-CREATE POLICY "Enable update for authenticated users only" ON settings
-  FOR UPDATE USING (true);
-
-CREATE POLICY "Enable delete for authenticated users only" ON settings
-  FOR DELETE USING (true);
+-- Napomena: nema INSERT/UPDATE/DELETE politika za anon/authenticated.
+-- Admin i checkout rade isključivo preko service_role.
 
 -- 8. Funkcija za automatsko ažuriranje updated_at
 CREATE OR REPLACE FUNCTION update_updated_at_column()

@@ -6,16 +6,23 @@ import OrdersManager from './OrdersManager'
 import SettingsManager from './SettingsManager'
 
 export default function AdminDashboard() {
-  const [isAuthenticated, setIsAuthenticated] = useState(false)
+  const [authState, setAuthState] = useState<'loading' | 'in' | 'out'>('loading')
   const [currentPage, setCurrentPage] = useState<
     'products' | 'orders' | 'settings'
   >('orders')
 
-  // Provjera autentifikacije prilikom učitavanja
+  // Provjera sesije na serveru — lokalni sessionStorage više nije dokaz prijave
   useEffect(() => {
-    const auth = sessionStorage.getItem('admin_auth')
-    if (auth === 'true') {
-      setIsAuthenticated(true)
+    let cancelled = false
+    fetch('/api/admin/session')
+      .then((response) => {
+        if (!cancelled) setAuthState(response.ok ? 'in' : 'out')
+      })
+      .catch(() => {
+        if (!cancelled) setAuthState('out')
+      })
+    return () => {
+      cancelled = true
     }
   }, [])
 
@@ -41,16 +48,23 @@ export default function AdminDashboard() {
   }, [])
 
   const handleLogin = () => {
-    setIsAuthenticated(true)
+    setAuthState('in')
   }
 
-  const handleLogout = () => {
-    sessionStorage.removeItem('admin_auth')
-    setIsAuthenticated(false)
+  const handleLogout = async () => {
+    await fetch('/api/admin/logout', { method: 'POST' })
+    setAuthState('out')
   }
 
-  // Ako nije autentificiran, prikaži login formu
-  if (!isAuthenticated) {
+  if (authState === 'loading') {
+    return (
+      <div className="min-h-screen flex items-center justify-center text-gray-600">
+        Učitavanje...
+      </div>
+    )
+  }
+
+  if (authState !== 'in') {
     return <AdminAuth onLogin={handleLogin} />
   }
 

@@ -1,8 +1,12 @@
 import type { APIRoute } from 'astro'
+import { requireAdmin } from '../../../../lib/adminAuth'
 import { supabaseAdmin } from '../../../../lib/supabase'
 
 /** Admin: dohvat neuspjelih pokušaja checkouta */
-export const GET: APIRoute = async () => {
+export const GET: APIRoute = async ({ cookies }) => {
+  const denied = requireAdmin(cookies)
+  if (denied) return denied
+
   try {
     const { data, error } = await supabaseAdmin
       .from('checkout_failures')

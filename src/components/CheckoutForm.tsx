@@ -12,7 +12,7 @@ import { parseCartProductId } from '../utils/cartProductId'
 import { CONTACT_EMAIL } from '../lib/siteContact'
 
 interface CheckoutFormProps {
-  onOrderComplete: (orderId: string) => void
+  onOrderComplete: (orderId: string, accessToken: string) => void
 }
 
 // Adresa za osobno preuzimanje
@@ -196,7 +196,7 @@ export default function CheckoutForm({ onOrderComplete }: CheckoutFormProps) {
     error?: string
     details?: string
     code?: string
-    data?: { order_number?: string }
+    data?: { order_number?: string; access_token?: string }
   }> => {
     try {
       const response = await fetch('/api/orders', {
@@ -316,6 +316,7 @@ export default function CheckoutForm({ onOrderComplete }: CheckoutFormProps) {
       let orderSavedToDatabase = false
       let lastApiError: { error?: string; details?: string; code?: string } = {}
       let orderNumber = ''
+      let accessToken = ''
 
       let apiResult = await submitOrderToApi(buildSupabaseOrder())
 
@@ -325,6 +326,7 @@ export default function CheckoutForm({ onOrderComplete }: CheckoutFormProps) {
 
       if (apiResult.ok && apiResult.data?.order_number) {
         orderNumber = stripOrderPrefix(apiResult.data.order_number)
+        accessToken = apiResult.data.access_token || ''
         orderSavedToDatabase = true
         console.log('✅ Order successfully saved to database:', orderNumber)
       } else {
@@ -377,7 +379,7 @@ export default function CheckoutForm({ onOrderComplete }: CheckoutFormProps) {
         await fetch('/api/send-order-confirmation', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(order),
+          body: JSON.stringify({ ...order, accessToken }),
         })
       } catch (emailError) {
         console.error('Error sending order confirmation email:', emailError)
@@ -389,7 +391,7 @@ export default function CheckoutForm({ onOrderComplete }: CheckoutFormProps) {
         // non-critical
       }
 
-      onOrderComplete(orderNumber)
+      onOrderComplete(orderNumber, accessToken)
     } catch (error) {
       console.error('Error creating order:', error)
       const message = error instanceof Error ? error.message : 'Nepoznata greška'

@@ -4,9 +4,13 @@ import { CONTACT_EMAIL, contactMailtoHref } from '../lib/siteContact'
 
 interface OrderConfirmationProps {
   orderId: string
+  accessToken?: string
 }
 
-export default function OrderConfirmation({ orderId }: OrderConfirmationProps) {
+export default function OrderConfirmation({
+  orderId,
+  accessToken = '',
+}: OrderConfirmationProps) {
   console.log('[OrderConfirmation] Component rendered with orderId:', orderId)
   
   const [order, setOrder] = useState<Order | null>(null)
@@ -28,7 +32,12 @@ export default function OrderConfirmation({ orderId }: OrderConfirmationProps) {
       if (!foundOrder) {
         console.log(`[OrderConfirmation] Order not found in localStorage, fetching from API with orderId: ${orderId}`)
         try {
-          const response = await fetch(`/api/orders/${orderId}`)
+          const query = accessToken
+            ? `?t=${encodeURIComponent(accessToken)}`
+            : ''
+          const response = await fetch(
+            `/api/orders/${encodeURIComponent(orderId)}${query}`,
+          )
           console.log(`[OrderConfirmation] API response status: ${response.status}`)
           if (response.ok) {
             const orderData = await response.json()
@@ -64,7 +73,7 @@ export default function OrderConfirmation({ orderId }: OrderConfirmationProps) {
     }
 
     fetchOrder()
-  }, [orderId])
+  }, [orderId, accessToken])
 
   // Separate useEffect to generate QR code when order is loaded
   // This ensures QR code is generated AFTER order state is set, whether from localStorage or API

@@ -6,6 +6,7 @@ export default function OrderConfirmationContent() {
   // Initialize orderId as null, will be set in useEffect
   // This ensures it works correctly with client:only="react"
   const [orderId, setOrderId] = useState<string | null>(null)
+  const [accessToken, setAccessToken] = useState('')
   const [isInitialized, setIsInitialized] = useState(false)
 
   useEffect(() => {
@@ -16,11 +17,13 @@ export default function OrderConfirmationContent() {
     
     const params = new URLSearchParams(window.location.search)
     const id = params.get('orderId')
+    const token = params.get('t') || ''
     
     console.log('OrderConfirmationContent: Extracted orderId:', id)
     
     if (id) {
       setOrderId(id)
+      setAccessToken(token)
       console.log('OrderConfirmationContent: orderId set to:', id)
     } else {
       // Ako nema orderId u URL-u, možda je korisnik direktno došao na stranicu
@@ -60,7 +63,7 @@ export default function OrderConfirmationContent() {
   }
 
   console.log('OrderConfirmationContent: Rendering OrderConfirmation with orderId:', orderId)
-  return <OrderConfirmation orderId={orderId} />
+  return <OrderConfirmation orderId={orderId} accessToken={accessToken} />
 }
 
 

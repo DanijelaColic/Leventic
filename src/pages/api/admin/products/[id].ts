@@ -1,8 +1,12 @@
 import type { APIRoute } from 'astro'
+import { requireAdmin } from '../../../../lib/adminAuth'
 import { supabaseAdmin } from '../../../../lib/supabase'
 
 // PUT - Ažuriranje proizvoda
-export const PUT: APIRoute = async ({ params, request }) => {
+export const PUT: APIRoute = async ({ params, request, cookies }) => {
+  const denied = requireAdmin(cookies)
+  if (denied) return denied
+
   try {
     const { id } = params
     const updates = await request.json()
@@ -53,7 +57,10 @@ export const PUT: APIRoute = async ({ params, request }) => {
 }
 
 // DELETE - Brisanje proizvoda
-export const DELETE: APIRoute = async ({ params }) => {
+export const DELETE: APIRoute = async ({ params, cookies }) => {
+  const denied = requireAdmin(cookies)
+  if (denied) return denied
+
   try {
     const { id } = params
 

@@ -4,12 +4,34 @@ import {
   createOrderInDatabase,
   logCheckoutFailure,
 } from '../../../lib/checkoutOrder'
+import { createOrderAccessToken } from '../../../lib/orderAccess'
+import { stripOrderPrefix } from '../../../utils/orderNumberFormat'
+import {
+  clientIp,
+  rateLimitStatus,
+  recordRateLimitHit,
+  tooManyRequests,
+} from '../../../lib/rateLimit'
 
 /**
  * Javni endpoint za kreiranje narudžbe iz checkouta.
  * Nije pod /api/admin/ — ad blockeri ne blokiraju ovaj put.
  */
-export const POST: APIRoute = async ({ request }) => {
+const ORDER_WINDOW_MS = 15 * 60 * 1000
+const ORDER_LIMIT = 10
+
+export const POST: APIRoute = async ({ request, clientAddress }) => {
+  const ip = clientIp(request, clientAddress)
+  const limitKey = `create-order:${ip}`
+  const limited = rateLimitStatus(limitKey, ORDER_LIMIT, ORDER_WINDOW_MS)
+  if (limited.limited) {
+    return tooManyRequests(
+      limited.retryAfterSec,
+      'Previše narudžbi u kratkom vremenu. Pokušajte ponovno kasnije.',
+    )
+  }
+  recordRateLimitHit(limitKey, ORDER_WINDOW_MS)
+
   const userAgent = request.headers.get('user-agent') || undefined
 
   let rawBody: unknown
@@ -77,8 +99,16 @@ export const POST: APIRoute = async ({ request }) => {
     )
   }
 
-  return new Response(JSON.stringify(result.data), {
-    status: 201,
-    headers: { 'Content-Type': 'application/json' },
-  })
+  const saved = result.data as { order_number?: string }
+  const accessToken = saved.order_number
+    ? createOrderAccessToken(stripOrderPrefix(saved.order_number))
+    : ''
+
+  return new Response(
+    JSON.stringify({ ...saved, access_token: accessToken }),
+    {
+      status: 201,
+      headers: { 'Content-Type': 'application/json' },
+    },
+  )
 }

@@ -1,11 +1,25 @@
 import type { APIRoute } from 'astro'
 import { logCheckoutFailure } from '../../lib/checkoutOrder'
+import {
+  clientIp,
+  rateLimitStatus,
+  recordRateLimitHit,
+  tooManyRequests,
+} from '../../lib/rateLimit'
 
 /**
  * Klijent poziva kad checkout potpuno ne uspije (npr. mreža + localStorage).
  * Omogućuje adminu uvid u neuspjele pokušaje.
  */
-export const POST: APIRoute = async ({ request }) => {
+export const POST: APIRoute = async ({ request, clientAddress }) => {
+  const ip = clientIp(request, clientAddress)
+  const windowMs = 15 * 60 * 1000
+  const limited = rateLimitStatus(`checkout-log:${ip}`, 20, windowMs)
+  if (limited.limited) {
+    return tooManyRequests(limited.retryAfterSec, 'Previše zahtjeva.')
+  }
+  recordRateLimitHit(`checkout-log:${ip}`, windowMs)
+
   try {
     const body = await request.json()
     const userAgent = request.headers.get('user-agent') || undefined

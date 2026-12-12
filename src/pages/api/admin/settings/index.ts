@@ -1,8 +1,12 @@
 import type { APIRoute } from 'astro'
+import { requireAdmin } from '../../../../lib/adminAuth'
 import { supabaseAdmin } from '../../../../lib/supabase'
 
 // GET - Dohvaćanje svih postavki
-export const GET: APIRoute = async () => {
+export const GET: APIRoute = async ({ cookies }) => {
+  const denied = requireAdmin(cookies)
+  if (denied) return denied
+
   try {
     // Provjeri da li su Supabase kredencijali postavljeni
     const supabaseUrl = import.meta.env.PUBLIC_SUPABASE_URL
@@ -56,16 +60,20 @@ export const GET: APIRoute = async () => {
 }
 
 // PUT - Ažuriranje postavki
-export const PUT: APIRoute = async ({ request }) => {
+export const PUT: APIRoute = async ({ request, cookies }) => {
+  const denied = requireAdmin(cookies)
+  if (denied) return denied
+
   try {
     const settings = await request.json()
+    const allowedKeys = new Set(['shipping_cost', 'currency', 'tax_rate'])
 
-    // Ažuriraj svaku postavku pojedinačno
-    const promises = Object.entries(settings).map(([key, value]) =>
-      supabaseAdmin
-        .from('settings')
-        .upsert({ key, value }, { onConflict: 'key' })
-    )
+    // Samo poznati ključevi — ne upisuj proizvoljna polja iz requesta
+    const promises = Object.entries(settings)
+      .filter(([key]) => allowedKeys.has(key))
+      .map(([key, value]) =>
+        supabaseAdmin.from('settings').upsert({ key, value }, { onConflict: 'key' }),
+      )
 
     await Promise.all(promises)
 

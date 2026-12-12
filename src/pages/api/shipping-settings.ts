@@ -7,18 +7,16 @@ import { supabaseAdmin } from '../../lib/supabase'
  */
 export const GET: APIRoute = async () => {
   try {
-    const { data, error } = await supabaseAdmin.from('settings').select('*')
+    // Samo cijena dostave — ostale postavke nisu javne
+    const { data, error } = await supabaseAdmin
+      .from('settings')
+      .select('value')
+      .eq('key', 'shipping_cost')
+      .maybeSingle()
 
     if (error) throw error
 
-    // Pretvori u objekt { key: value }
-    const settings: any = {}
-    data?.forEach((setting) => {
-      settings[setting.key] = setting.value
-    })
-
-    // Ekstraktiraj shipping_cost postavke
-    const shippingCost = settings.shipping_cost || {
+    const shippingCost = data?.value || {
       tiers: [
         { maxWeight: 20, price: 6.0 },
         { maxWeight: 30, price: 7.5 },

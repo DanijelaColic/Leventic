@@ -24,8 +24,8 @@ ADMIN_PASSWORD=vasa_nova_sigurna_lozinka
 # Prije
 ADMIN_PASSWORD=stara_lozinka
 
-# Poslije
-ADMIN_PASSWORD=MojaNovaSigurnaLozinka123!
+# Poslije — nasumična lozinka, bez imena obrta i bez riječi "admin"
+ADMIN_PASSWORD=nasumicna_lozinka_iz_generatora
 ```
 
 ### Korak 3: Restartajte Server
@@ -97,7 +97,7 @@ npm run dev
 - Kombinacija velikih i malih slova (A-Z, a-z)
 - Brojevi (0-9)
 - Specijalni znakovi (!@#$%^&*)
-- Primjer: `EkoLeventic2024!Admin`
+- Primjer oblika: duga nasumična lozinka iz generatora (ne sadrži "Leventic" ni "admin")
 
 ### ❌ IZBJEGAVAJTE:
 - Kratke lozinke (manje od 8 znakova)

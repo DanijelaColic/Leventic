@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro'
+import { requireAdmin } from '../../../lib/adminAuth'
 import { supabaseAdmin } from '../../../lib/supabase'
 import { products } from '../../../data/products'
 
@@ -8,7 +9,10 @@ import { products } from '../../../data/products'
  * 
  * Ovaj endpoint će dodati sve proizvode iz products.ts u Supabase bazu
  */
-export const POST: APIRoute = async () => {
+export const POST: APIRoute = async ({ cookies }) => {
+  const denied = requireAdmin(cookies)
+  if (denied) return denied
+
   try {
     console.log(`🌾 Starting to seed ${products.length} products...`)
 

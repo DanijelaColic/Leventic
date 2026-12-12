@@ -60,6 +60,18 @@ for (const [varName, description] of Object.entries(requiredVars)) {
         console.log(`❌ ${varName}: Neispravan format! Mora biti https://xxx.supabase.co`)
         allOk = false
       }
+    } else if (varName === 'ADMIN_PASSWORD') {
+      const weak =
+        value.length < 16 ||
+        /leventic|admin|password|lozinka|12345/i.test(value)
+      if (weak) {
+        console.log(
+          `❌ ${varName}: postavljeno, ali preslabo (prekratko ili sadrži predvidivu riječ)`,
+        )
+        allOk = false
+      } else {
+        console.log(`✅ ${varName}: Postavljeno`)
+      }
     } else {
       console.log(`✅ ${varName}: Postavljeno`)
     }

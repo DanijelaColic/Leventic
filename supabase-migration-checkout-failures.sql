@@ -23,8 +23,7 @@ CREATE INDEX IF NOT EXISTS idx_checkout_failures_email
 
 ALTER TABLE checkout_failures ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY "Service role full access on checkout_failures"
-  ON checkout_failures
-  FOR ALL
-  USING (true)
-  WITH CHECK (true);
+-- Nema politika za anon/authenticated — pristup samo preko service_role (bypasses RLS).
+REVOKE ALL ON TABLE checkout_failures FROM PUBLIC;
+REVOKE ALL ON TABLE checkout_failures FROM anon;
+REVOKE ALL ON TABLE checkout_failures FROM authenticated;

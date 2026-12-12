@@ -2,6 +2,8 @@ import type { APIRoute } from 'astro';
 import { supabaseAdmin } from '../../../lib/supabase';
 import type { DbOrder } from '../../../lib/supabase';
 import type { Order } from '../../../utils/orders';
+import { verifyOrderAccessToken } from '../../../lib/orderAccess';
+import { stripOrderPrefix } from '../../../utils/orderNumberFormat';
 
 // Helper function to convert DbOrder to Order format
 function convertDbOrderToOrder(dbOrder: DbOrder): Order {
@@ -66,9 +68,17 @@ function convertDbOrderToOrder(dbOrder: DbOrder): Order {
   };
 }
 
-export const GET: APIRoute = async ({ params }) => {
+function notFound(): Response {
+  return new Response(JSON.stringify({ error: 'Order not found' }), {
+    status: 404,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+export const GET: APIRoute = async ({ params, url }) => {
   try {
     const orderId = params.orderId;
+    const token = url.searchParams.get('t');
 
     if (!orderId) {
       return new Response(
@@ -80,10 +90,13 @@ export const GET: APIRoute = async ({ params }) => {
       );
     }
 
+    // Broj narudžbe je predvidiv (datum + redni broj). Bez tajnog tokena ne vraćamo podatke.
+    if (!verifyOrderAccessToken(orderId, token)) {
+      return notFound();
+    }
+
     // Try to find order by order_number (format: ORD-{orderNumber})
     let dbOrder: DbOrder | null = null;
-
-    console.log(`[API] Fetching order with orderId: ${orderId}`);
 
     // First try with ORD- prefix
     const { data: orderData1, error: error1 } = await supabaseAdmin
@@ -91,8 +104,6 @@ export const GET: APIRoute = async ({ params }) => {
       .select('*')
       .eq('order_number', `ORD-${orderId}`)
       .single();
-
-    console.log(`[API] Try 1 - ORD-${orderId}:`, { found: !!orderData1, error: error1?.message });
 
     if (!error1 && orderData1) {
       dbOrder = orderData1;
@@ -104,8 +115,6 @@ export const GET: APIRoute = async ({ params }) => {
         .eq('order_number', orderId)
         .single();
 
-      console.log(`[API] Try 2 - ${orderId}:`, { found: !!orderData2, error: error2?.message });
-
       if (!error2 && orderData2) {
         dbOrder = orderData2;
       } else {
@@ -116,8 +125,6 @@ export const GET: APIRoute = async ({ params }) => {
           .eq('id', orderId)
           .single();
 
-        console.log(`[API] Try 3 - UUID ${orderId}:`, { found: !!orderData3, error: error3?.message });
-
         if (!error3 && orderData3) {
           dbOrder = orderData3;
         }
@@ -125,24 +132,13 @@ export const GET: APIRoute = async ({ params }) => {
     }
 
     if (!dbOrder) {
-      console.log(`[API] Order not found after all attempts. orderId: ${orderId}`);
-      return new Response(
-        JSON.stringify({ 
-          error: 'Order not found',
-          searchedFor: {
-            withPrefix: `ORD-${orderId}`,
-            withoutPrefix: orderId,
-            asUUID: orderId,
-          },
-        }),
-        {
-          status: 404,
-          headers: { 'Content-Type': 'application/json' },
-        },
-      );
+      return notFound();
     }
 
-    console.log(`[API] Order found! order_number: ${dbOrder.order_number}, id: ${dbOrder.id}`);
+    // Token mora odgovarati stvarnom broju narudžbe, ne samo onome iz URL-a
+    if (!verifyOrderAccessToken(stripOrderPrefix(dbOrder.order_number), token)) {
+      return notFound();
+    }
 
     // Convert DbOrder to Order format
     const order = convertDbOrderToOrder(dbOrder);
@@ -156,7 +152,6 @@ export const GET: APIRoute = async ({ params }) => {
     return new Response(
       JSON.stringify({
         error: 'Failed to fetch order',
-        details: error?.message || 'Unknown error',
       }),
       {
         status: 500,

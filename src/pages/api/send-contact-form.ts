@@ -5,8 +5,26 @@ import {
   RESEND_FROM_CONTACT,
   validatedReplyTo,
 } from '../../lib/siteContact'
+import { escapeHtml } from '../../lib/escapeHtml'
+import {
+  clientIp,
+  rateLimitStatus,
+  recordRateLimitHit,
+  tooManyRequests,
+} from '../../lib/rateLimit'
 
-export const POST: APIRoute = async ({ request }) => {
+export const POST: APIRoute = async ({ request, clientAddress }) => {
+  const ip = clientIp(request, clientAddress)
+  const windowMs = 15 * 60 * 1000
+  const limited = rateLimitStatus(`contact:${ip}`, 5, windowMs)
+  if (limited.limited) {
+    return tooManyRequests(
+      limited.retryAfterSec,
+      'Previše poruka. Pokušajte ponovno kasnije.',
+    )
+  }
+  recordRateLimitHit(`contact:${ip}`, windowMs)
+
   try {
     console.log('=== Contact Form API Called ===')
 
@@ -33,7 +51,6 @@ export const POST: APIRoute = async ({ request }) => {
     let body
     try {
       body = await request.json()
-      console.log('Successfully parsed request body:', body)
     } catch (jsonError) {
       console.error('Failed to parse JSON:', jsonError)
       // Probaj čitati kao text za debugging
@@ -49,14 +66,24 @@ export const POST: APIRoute = async ({ request }) => {
     }
 
     // Validacija podataka
-    if (!body.name || !body.email || !body.message) {
+    const name = typeof body.name === 'string' ? body.name.trim() : ''
+    const email = typeof body.email === 'string' ? body.email.trim() : ''
+    const subject = typeof body.subject === 'string' ? body.subject.trim() : ''
+    const message = typeof body.message === 'string' ? body.message.trim() : ''
+
+    if (!name || !email || !message) {
       return new Response(
-        JSON.stringify({ error: 'Missing required fields', details: 'Name, email, and message are required' }),
+        JSON.stringify({ error: 'Missing required fields' }),
         { status: 400, headers: { 'Content-Type': 'application/json' } }
       )
     }
 
-    const { name, email, subject, message } = body
+    if (name.length > 200 || email.length > 200 || subject.length > 200 || message.length > 5000) {
+      return new Response(
+        JSON.stringify({ error: 'Poruka je predugačka' }),
+        { status: 400, headers: { 'Content-Type': 'application/json' } }
+      )
+    }
 
     const submitterReplyTo = validatedReplyTo(email)
     if (!submitterReplyTo) {
@@ -89,12 +116,8 @@ export const POST: APIRoute = async ({ request }) => {
       console.log('Resend response received:', JSON.stringify(resendResponse, null, 2))
     } catch (resendError) {
       console.error('Resend API call failed:', resendError)
-      const errorMsg = resendError instanceof Error ? resendError.message : String(resendError)
       return new Response(
-        JSON.stringify({ 
-          error: 'Failed to send email', 
-          details: errorMsg 
-        }),
+        JSON.stringify({ error: 'Poruka nije poslana. Pokušajte ponovno.' }),
         { status: 500, headers: { 'Content-Type': 'application/json' } }
       )
     }
@@ -105,10 +128,7 @@ export const POST: APIRoute = async ({ request }) => {
       console.error('Resend error:', error)
       console.error('Error details:', JSON.stringify(error, null, 2))
       return new Response(
-        JSON.stringify({ 
-          error: 'Failed to send email', 
-          details: error.message || JSON.stringify(error) 
-        }),
+        JSON.stringify({ error: 'Poruka nije poslana. Pokušajte ponovno.' }),
         { status: 500, headers: { 'Content-Type': 'application/json' } }
       )
     }
@@ -122,13 +142,9 @@ export const POST: APIRoute = async ({ request }) => {
     )
   } catch (error) {
     console.error('API error:', error)
-    const errorMessage = error instanceof Error ? error.message : 'Unknown error'
     console.error('Error stack:', error instanceof Error ? error.stack : 'No stack trace')
     return new Response(
-      JSON.stringify({ 
-        error: 'Internal server error', 
-        details: errorMessage 
-      }),
+      JSON.stringify({ error: 'Poruka nije poslana. Pokušajte ponovno.' }),
       { status: 500, headers: { 'Content-Type': 'application/json' } }
     )
   }
@@ -158,14 +174,14 @@ function generateContactEmailHtml(
 
   <div style="background-color: #f9fafb; padding: 20px; border-radius: 8px; margin-bottom: 20px;">
     <h2 style="color: #1f2937; margin-top: 0; border-bottom: 2px solid #e5e7eb; padding-bottom: 10px;">Podaci pošiljatelja</h2>
-    <p style="margin: 10px 0;"><strong>Ime i prezime:</strong> ${name}</p>
-    <p style="margin: 10px 0;"><strong>Email:</strong> <a href="mailto:${email}" style="color: #2563eb;">${email}</a></p>
-    ${subject ? `<p style="margin: 10px 0;"><strong>Predmet:</strong> ${subject}</p>` : ''}
+    <p style="margin: 10px 0;"><strong>Ime i prezime:</strong> ${escapeHtml(name)}</p>
+    <p style="margin: 10px 0;"><strong>Email:</strong> <a href="mailto:${escapeHtml(email)}" style="color: #2563eb;">${escapeHtml(email)}</a></p>
+    ${subject ? `<p style="margin: 10px 0;"><strong>Predmet:</strong> ${escapeHtml(subject)}</p>` : ''}
   </div>
 
   <div style="background-color: #ffffff; border: 1px solid #e5e7eb; padding: 20px; border-radius: 8px;">
     <h2 style="color: #1f2937; margin-top: 0; border-bottom: 2px solid #e5e7eb; padding-bottom: 10px;">Poruka</h2>
-    <p style="white-space: pre-wrap; margin: 0;">${message}</p>
+    <p style="white-space: pre-wrap; margin: 0;">${escapeHtml(message)}</p>
   </div>
 
   <div style="margin-top: 30px; padding-top: 20px; border-top: 2px solid #e5e7eb; color: #6b7280; font-size: 14px;">

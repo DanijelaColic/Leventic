@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro'
+import { requireAdmin } from '../../../../lib/adminAuth'
 import { supabaseAdmin } from '../../../../lib/supabase'
 import {
   validateCheckoutPayload,
@@ -7,7 +8,10 @@ import {
 } from '../../../../lib/checkoutOrder'
 
 // GET - Dohvaćanje svih narudžbi
-export const GET: APIRoute = async () => {
+export const GET: APIRoute = async ({ cookies }) => {
+  const denied = requireAdmin(cookies)
+  if (denied) return denied
+
   try {
     // Provjeri da li su Supabase kredencijali postavljeni
     const supabaseUrl = import.meta.env.PUBLIC_SUPABASE_URL
@@ -58,7 +62,10 @@ export const GET: APIRoute = async () => {
 }
 
 // POST - Kreiranje nove narudžbe (admin panel — koristi istu logiku kao javni checkout)
-export const POST: APIRoute = async ({ request }) => {
+export const POST: APIRoute = async ({ request, cookies }) => {
+  const denied = requireAdmin(cookies)
+  if (denied) return denied
+
   try {
     const rawBody = await request.json()
     const validation = validateCheckoutPayload(rawBody)
