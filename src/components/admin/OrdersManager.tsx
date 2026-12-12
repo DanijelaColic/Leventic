@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useCallback } from 'react'
 import type { DbOrder } from '../../lib/supabase'
 import { jsPDF } from 'jspdf'
+import type { OrderStats } from '../../lib/adminOrdersQuery'
 
 type SortField = 'date' | 'total' | 'status' | 'order_number'
 type SortDirection = 'asc' | 'desc'
@@ -18,25 +19,100 @@ type CheckoutFailure = {
   created_at: string
 }
 
+const emptyStats: OrderStats = {
+  total: 0,
+  today: 0,
+  thisWeek: 0,
+  thisMonth: 0,
+  totalValue: 0,
+  todayValue: 0,
+  weekValue: 0,
+  monthValue: 0,
+  statusCounts: {
+    pending: 0,
+    processing: 0,
+    shipped: 0,
+    delivered: 0,
+    cancelled: 0,
+  },
+}
+
 export default function OrdersManager() {
   const [orders, setOrders] = useState<DbOrder[]>([])
   const [checkoutFailures, setCheckoutFailures] = useState<CheckoutFailure[]>([])
   const [showFailures, setShowFailures] = useState(false)
   const [loading, setLoading] = useState(true)
+  const [exporting, setExporting] = useState(false)
   const [filter, setFilter] = useState<string>('all')
+  const [searchInput, setSearchInput] = useState<string>('')
   const [searchQuery, setSearchQuery] = useState<string>('')
   const [sortField, setSortField] = useState<SortField>('date')
   const [sortDirection, setSortDirection] = useState<SortDirection>('desc')
   const [selectedOrder, setSelectedOrder] = useState<DbOrder | null>(null)
   const [currentPage, setCurrentPage] = useState<number>(1)
-  const itemsPerPage = 50
+  const [totalCount, setTotalCount] = useState(0)
+  const [totalPages, setTotalPages] = useState(1)
+  const [stats, setStats] = useState<OrderStats>(emptyStats)
+  const itemsPerPage = 50 // mora biti usklađeno s ORDERS_PAGE_SIZE na serveru
 
-  useEffect(() => {
-    loadOrders()
-    loadCheckoutFailures()
+  const buildListQuery = useCallback(
+    (page: number) => {
+      const params = new URLSearchParams({
+        page: String(page),
+        pageSize: String(itemsPerPage),
+        sort: sortField,
+        dir: sortDirection,
+      })
+      if (filter !== 'all') params.set('status', filter)
+      if (searchQuery.trim()) params.set('q', searchQuery.trim())
+      return params
+    },
+    [filter, searchQuery, sortField, sortDirection, itemsPerPage],
+  )
+
+  const loadStats = useCallback(async () => {
+    try {
+      const response = await fetch('/api/admin/orders/stats')
+      if (response.ok) {
+        const data = await response.json()
+        setStats({ ...emptyStats, ...data, statusCounts: { ...emptyStats.statusCounts, ...data.statusCounts } })
+      }
+    } catch (error) {
+      console.error('Error loading order stats:', error)
+    }
   }, [])
 
-  const loadCheckoutFailures = async () => {
+  const loadOrders = useCallback(
+    async (page = currentPage) => {
+      setLoading(true)
+      try {
+        const response = await fetch(`/api/admin/orders?${buildListQuery(page)}`)
+        if (response.ok) {
+          const data = await response.json()
+          setOrders(data.orders || [])
+          setTotalCount(Number(data.total) || 0)
+          setTotalPages(Math.max(1, Number(data.totalPages) || 1))
+          if (page !== currentPage) setCurrentPage(page)
+        } else {
+          console.error('Error loading orders: HTTP', response.status)
+          const errorData = await response.json().catch(() => ({}))
+          alert(
+            `Greška pri učitavanju narudžbi: ${errorData.error || 'Nepoznata greška'}`,
+          )
+        }
+      } catch (error) {
+        console.error('Error loading orders:', error)
+        alert(
+          `Greška pri učitavanju narudžbi: ${error instanceof Error ? error.message : 'Nepoznata greška'}`,
+        )
+      } finally {
+        setLoading(false)
+      }
+    },
+    [buildListQuery, currentPage],
+  )
+
+  const loadCheckoutFailures = useCallback(async () => {
     try {
       const response = await fetch('/api/admin/checkout-failures')
       if (response.ok) {
@@ -46,25 +122,28 @@ export default function OrdersManager() {
     } catch (error) {
       console.error('Error loading checkout failures:', error)
     }
-  }
+  }, [])
 
-  const loadOrders = async () => {
-    try {
-      const response = await fetch('/api/admin/orders')
-      if (response.ok) {
-        const data = await response.json()
-        setOrders(data || [])
-      } else {
-        console.error('Error loading orders: HTTP', response.status)
-        const errorData = await response.json().catch(() => ({}))
-        alert(`Greška pri učitavanju narudžbi: ${errorData.error || 'Nepoznata greška'}`)
-      }
-    } catch (error) {
-      console.error('Error loading orders:', error)
-      alert(`Greška pri učitavanju narudžbi: ${error instanceof Error ? error.message : 'Nepoznata greška'}`)
-    } finally {
-      setLoading(false)
-    }
+  // Debounce pretrage — server pretražuje cijelu bazu
+  useEffect(() => {
+    const handle = window.setTimeout(() => {
+      setSearchQuery(searchInput)
+      setCurrentPage(1)
+    }, 350)
+    return () => window.clearTimeout(handle)
+  }, [searchInput])
+
+  useEffect(() => {
+    loadCheckoutFailures()
+    loadStats()
+  }, [loadCheckoutFailures, loadStats])
+
+  useEffect(() => {
+    loadOrders(currentPage)
+  }, [currentPage, filter, searchQuery, sortField, sortDirection])
+
+  const refreshLists = async () => {
+    await Promise.all([loadOrders(currentPage), loadStats()])
   }
 
   const updateOrderStatus = async (orderId: string, newStatus: string) => {
@@ -76,7 +155,7 @@ export default function OrdersManager() {
       })
 
       if (response.ok) {
-        await loadOrders()
+        await refreshLists()
         setSelectedOrder(null)
       }
     } catch (error) {
@@ -96,12 +175,11 @@ export default function OrdersManager() {
       })
 
       if (response.ok) {
-        await loadOrders()
-        // Resetiraj na prvu stranicu ako je trenutna stranica prazna
-        const totalPages = Math.ceil((processedOrders.length - 1) / itemsPerPage)
-        if (currentPage > totalPages && totalPages > 0) {
-          setCurrentPage(totalPages)
-        }
+        const nextTotal = Math.max(0, totalCount - 1)
+        const nextPages = Math.max(1, Math.ceil(nextTotal / itemsPerPage))
+        const page = Math.min(currentPage, nextPages)
+        setCurrentPage(page)
+        await Promise.all([loadOrders(page), loadStats()])
       } else {
         const errorData = await response.json().catch(() => ({}))
         alert(`Greška pri brisanju narudžbe: ${errorData.error || 'Nepoznata greška'}`)
@@ -112,87 +190,23 @@ export default function OrdersManager() {
     }
   }
 
-  // Pretraga narudžbi
-  const searchOrders = (orders: DbOrder[], query: string): DbOrder[] => {
-    if (!query.trim()) return orders
+  const startIndex = totalCount === 0 ? 0 : (currentPage - 1) * itemsPerPage
+  const endIndex = Math.min(startIndex + orders.length, totalCount)
+  const paginatedOrders = orders
 
-    const lowerQuery = query.toLowerCase()
-    return orders.filter((order) => {
-      return (
-        order.order_number.toLowerCase().includes(lowerQuery) ||
-        order.customer_name.toLowerCase().includes(lowerQuery) ||
-        order.customer_email.toLowerCase().includes(lowerQuery) ||
-        order.customer_phone.toLowerCase().includes(lowerQuery) ||
-        order.customer_city.toLowerCase().includes(lowerQuery)
-      )
-    })
-  }
-
-  // Sortiranje narudžbi
-  const sortOrders = (orders: DbOrder[], field: SortField, direction: SortDirection): DbOrder[] => {
-    const sorted = [...orders].sort((a, b) => {
-      let comparison = 0
-
-      switch (field) {
-        case 'date':
-          comparison =
-            new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
-          break
-        case 'total':
-          comparison = a.total - b.total
-          break
-        case 'status':
-          comparison = a.status.localeCompare(b.status)
-          break
-        case 'order_number':
-          comparison = a.order_number.localeCompare(b.order_number)
-          break
-      }
-
-      return direction === 'asc' ? comparison : -comparison
-    })
-
-    return sorted
-  }
-
-  // Kombinirano filtriranje, pretraga i sortiranje
-  const processedOrders = (() => {
-    let result = orders
-
-    // Filter po statusu
-    if (filter !== 'all') {
-      result = result.filter((order) => order.status === filter)
-    }
-
-    // Pretraga
-    result = searchOrders(result, searchQuery)
-
-    // Sortiranje
-    result = sortOrders(result, sortField, sortDirection)
-
-    return result
-  })()
-
-  // Paginacija
-  const totalPages = Math.ceil(processedOrders.length / itemsPerPage)
-  const startIndex = (currentPage - 1) * itemsPerPage
-  const endIndex = startIndex + itemsPerPage
-  const paginatedOrders = processedOrders.slice(startIndex, endIndex)
-
-  // Resetiraj stranicu kada se filter ili pretraga promijene
-  useEffect(() => {
+  const applyFilter = (next: string) => {
+    setFilter(next)
     setCurrentPage(1)
-  }, [filter, searchQuery])
+  }
 
   const handleSort = (field: SortField) => {
     if (sortField === field) {
-      // Ako je već sortirano po tom polju, promijeni smjer
       setSortDirection(sortDirection === 'asc' ? 'desc' : 'asc')
     } else {
-      // Ako je novo polje, postavi ga i default smjer
       setSortField(field)
       setSortDirection('desc')
     }
+    setCurrentPage(1)
   }
 
   const getSortIcon = (field: SortField) => {
@@ -222,55 +236,38 @@ export default function OrdersManager() {
     )
   }
 
-  // Export CSV funkcija
-  const handleExportCSV = () => {
-    const headers = [
-      'Broj narudžbe',
-      'Datum',
-      'Kupac',
-      'Email',
-      'Telefon',
-      'Adresa',
-      'Grad',
-      'Status',
-      'Podzbroj',
-      'Dostava',
-      'Ukupno',
-    ]
-
-    const rows = processedOrders.map((order) => [
-      order.order_number,
-      new Date(order.created_at).toLocaleString('hr-HR'),
-      order.customer_name,
-      order.customer_email,
-      order.customer_phone,
-      order.customer_address,
-      order.customer_city,
-      order.status,
-      order.subtotal.toFixed(2),
-      order.shipping_cost.toFixed(2),
-      order.total.toFixed(2),
-    ])
-
-    const csvContent = [
-      headers.join(','),
-      ...rows.map((row) => row.map((cell) => `"${cell}"`).join(',')),
-    ].join('\n')
-
-    const blob = new Blob(['\ufeff' + csvContent], {
-      type: 'text/csv;charset=utf-8;',
-    })
-    const link = document.createElement('a')
-    const url = URL.createObjectURL(blob)
-    link.setAttribute('href', url)
-    link.setAttribute(
-      'download',
-      `narudzbe_${new Date().toISOString().split('T')[0]}.csv`
-    )
-    link.style.visibility = 'hidden'
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
+  // CSV: serverski export svih filtriranih zapisa (batch >1000)
+  const handleExportCSV = async () => {
+    setExporting(true)
+    try {
+      const params = buildListQuery(1)
+      params.delete('page')
+      params.delete('pageSize')
+      const response = await fetch(`/api/admin/orders/export?${params}`)
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}))
+        alert(`Greška pri exportu: ${errorData.error || response.status}`)
+        return
+      }
+      const blob = await response.blob()
+      const link = document.createElement('a')
+      const url = URL.createObjectURL(blob)
+      link.setAttribute('href', url)
+      link.setAttribute(
+        'download',
+        `narudzbe_${new Date().toISOString().split('T')[0]}.csv`,
+      )
+      link.style.visibility = 'hidden'
+      document.body.appendChild(link)
+      link.click()
+      document.body.removeChild(link)
+      URL.revokeObjectURL(url)
+    } catch (error) {
+      console.error('Export error:', error)
+      alert('Greška pri exportu CSV-a')
+    } finally {
+      setExporting(false)
+    }
   }
 
   const getStatusBadge = (status: string) => {
@@ -301,55 +298,7 @@ export default function OrdersManager() {
     )
   }
 
-  // Izračun statistike
-  const calculateStats = () => {
-    const now = new Date()
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-    const weekAgo = new Date(today.getTime() - 7 * 24 * 60 * 60 * 1000)
-    const monthAgo = new Date(today.getTime() - 30 * 24 * 60 * 60 * 1000)
-
-    const ordersToday = orders.filter(
-      (order) => new Date(order.created_at) >= today
-    )
-    const ordersThisWeek = orders.filter(
-      (order) => new Date(order.created_at) >= weekAgo
-    )
-    const ordersThisMonth = orders.filter(
-      (order) => new Date(order.created_at) >= monthAgo
-    )
-
-    const totalValue = orders.reduce((sum, order) => sum + order.total, 0)
-    const todayValue = ordersToday.reduce((sum, order) => sum + order.total, 0)
-    const weekValue = ordersThisWeek.reduce((sum, order) => sum + order.total, 0)
-    const monthValue = ordersThisMonth.reduce(
-      (sum, order) => sum + order.total,
-      0
-    )
-
-    const statusCounts = orders.reduce(
-      (acc, order) => {
-        acc[order.status] = (acc[order.status] || 0) + 1
-        return acc
-      },
-      {} as Record<string, number>
-    )
-
-    return {
-      total: orders.length,
-      today: ordersToday.length,
-      thisWeek: ordersThisWeek.length,
-      thisMonth: ordersThisMonth.length,
-      totalValue,
-      todayValue,
-      weekValue,
-      monthValue,
-      statusCounts,
-    }
-  }
-
-  const stats = calculateStats()
-
-  if (loading) {
+  if (loading && orders.length === 0) {
     return <div className="text-center py-12">Učitavanje narudžbi...</div>
   }
 
@@ -540,7 +489,7 @@ export default function OrdersManager() {
         </h3>
         <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
           <button
-            onClick={() => setFilter('pending')}
+            onClick={() => applyFilter('pending')}
             className={`text-center p-4 rounded-lg transition cursor-pointer ${
               filter === 'pending'
                 ? 'bg-yellow-50 border-2 border-yellow-300'
@@ -553,7 +502,7 @@ export default function OrdersManager() {
             <p className="text-sm text-gray-600">Na čekanju</p>
           </button>
           <button
-            onClick={() => setFilter('processing')}
+            onClick={() => applyFilter('processing')}
             className={`text-center p-4 rounded-lg transition cursor-pointer ${
               filter === 'processing'
                 ? 'bg-blue-50 border-2 border-blue-300'
@@ -566,7 +515,7 @@ export default function OrdersManager() {
             <p className="text-sm text-gray-600">U obradi</p>
           </button>
           <button
-            onClick={() => setFilter('shipped')}
+            onClick={() => applyFilter('shipped')}
             className={`text-center p-4 rounded-lg transition cursor-pointer ${
               filter === 'shipped'
                 ? 'bg-purple-50 border-2 border-purple-300'
@@ -579,7 +528,7 @@ export default function OrdersManager() {
             <p className="text-sm text-gray-600">Poslano</p>
           </button>
           <button
-            onClick={() => setFilter('delivered')}
+            onClick={() => applyFilter('delivered')}
             className={`text-center p-4 rounded-lg transition cursor-pointer ${
               filter === 'delivered'
                 ? 'bg-green-50 border-2 border-green-300'
@@ -592,7 +541,7 @@ export default function OrdersManager() {
             <p className="text-sm text-gray-600">Dostavljeno</p>
           </button>
           <button
-            onClick={() => setFilter('cancelled')}
+            onClick={() => applyFilter('cancelled')}
             className={`text-center p-4 rounded-lg transition cursor-pointer ${
               filter === 'cancelled'
                 ? 'bg-red-50 border-2 border-red-300'
@@ -608,7 +557,7 @@ export default function OrdersManager() {
         {filter !== 'all' && (
           <div className="mt-4 flex justify-center">
             <button
-              onClick={() => setFilter('all')}
+              onClick={() => applyFilter('all')}
               className="text-sm text-gray-600 hover:text-gray-900 underline"
             >
               Prikaži sve narudžbe
@@ -620,9 +569,9 @@ export default function OrdersManager() {
       <div className="flex justify-between items-center mb-6">
         <div>
           <h2 className="text-2xl font-bold text-gray-900">Upravljanje narudžbama</h2>
-          {searchQuery && (
+          {(searchQuery || filter !== 'all') && (
             <p className="text-sm text-gray-600 mt-1">
-              Pronađeno: {processedOrders.length} narudžbi
+              Pronađeno: {totalCount} narudžbi
             </p>
           )}
         </div>
@@ -630,8 +579,9 @@ export default function OrdersManager() {
           {/* Export CSV */}
           <button
             onClick={handleExportCSV}
-            className="px-4 py-2 bg-gray-600 hover:bg-gray-700 text-white rounded-lg transition flex items-center gap-2 text-sm"
-            title="Export sve u CSV"
+            disabled={exporting}
+            className="px-4 py-2 bg-gray-600 hover:bg-gray-700 text-white rounded-lg transition flex items-center gap-2 text-sm disabled:opacity-50"
+            title="Export filtriranih narudžbi u CSV"
           >
             <svg
               className="w-4 h-4"
@@ -646,15 +596,15 @@ export default function OrdersManager() {
                 d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
               />
             </svg>
-            Export CSV
+            {exporting ? 'Export...' : 'Export CSV'}
           </button>
-          {/* Pretraga */}
+          {/* Pretraga (cijela baza, server-side) */}
           <div className="relative">
             <input
               type="text"
               placeholder="Pretraži narudžbe..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
               className="pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent w-64"
             />
             <svg
@@ -677,7 +627,7 @@ export default function OrdersManager() {
             <label className="text-sm text-gray-600">Filter:</label>
             <select
               value={filter}
-              onChange={(e) => setFilter(e.target.value)}
+              onChange={(e) => applyFilter(e.target.value)}
               className="px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent"
             >
               <option value="all">Sve narudžbe</option>
@@ -795,7 +745,7 @@ export default function OrdersManager() {
           </tbody>
         </table>
 
-        {processedOrders.length === 0 && (
+        {orders.length === 0 && !loading && (
           <div className="text-center py-12 text-gray-500">
             {searchQuery
               ? 'Nema narudžbi koje odgovaraju pretrazi'
@@ -805,7 +755,7 @@ export default function OrdersManager() {
       </div>
 
       {/* Paginacija */}
-      {totalPages > 1 && (
+      {totalCount > 0 && (
         <div className="mt-6 flex items-center justify-between bg-white px-4 py-3 rounded-lg shadow sm:px-6">
           <div className="flex flex-1 justify-between sm:hidden">
             <button
@@ -828,10 +778,15 @@ export default function OrdersManager() {
               <p className="text-sm text-gray-700">
                 Prikazuje se{' '}
                 <span className="font-medium">
-                  {startIndex + 1} - {Math.min(endIndex, processedOrders.length)}
+                  {startIndex + 1} - {endIndex}
                 </span>{' '}
-                od <span className="font-medium">{processedOrders.length}</span>{' '}
-                narudžbi
+                od <span className="font-medium">{totalCount}</span> narudžbi
+                {totalPages > 1 && (
+                  <>
+                    {' '}
+                    (stranica {currentPage}/{totalPages})
+                  </>
+                )}
               </p>
             </div>
             <div>

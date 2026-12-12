@@ -6,47 +6,57 @@ import {
   createOrderInDatabase,
   logCheckoutFailure,
 } from '../../../../lib/checkoutOrder'
+import {
+  fetchOrdersPage,
+  parseOrderListParams,
+} from '../../../../lib/adminOrdersQuery'
 
-// GET - Dohvaćanje svih narudžbi
-export const GET: APIRoute = async ({ cookies }) => {
+// GET - Paginirani popis narudžbi (cijela baza, 50/str., filter + pretraga)
+export const GET: APIRoute = async ({ cookies, url }) => {
   const denied = requireAdmin(cookies)
   if (denied) return denied
 
   try {
-    // Provjeri da li su Supabase kredencijali postavljeni
     const supabaseUrl = import.meta.env.PUBLIC_SUPABASE_URL
     const serviceRoleKey = import.meta.env.SUPABASE_SERVICE_ROLE_KEY
 
     if (!supabaseUrl || !serviceRoleKey) {
       return new Response(
         JSON.stringify({
-          error: 'Supabase nije konfiguriran. Provjerite .env fajl sa PUBLIC_SUPABASE_URL i SUPABASE_SERVICE_ROLE_KEY',
+          error:
+            'Supabase nije konfiguriran. Provjerite .env fajl sa PUBLIC_SUPABASE_URL i SUPABASE_SERVICE_ROLE_KEY',
         }),
         {
           status: 500,
           headers: { 'Content-Type': 'application/json' },
-        }
+        },
       )
     }
 
-    const { data, error } = await supabaseAdmin
-      .from('orders')
-      .select('*')
-      .order('created_at', { ascending: false })
+    const params = parseOrderListParams(url)
+    const { orders, total } = await fetchOrdersPage(supabaseAdmin, params)
+    const totalPages = Math.max(1, Math.ceil(total / params.pageSize) || 1)
 
-    if (error) throw error
-
-    return new Response(JSON.stringify(data || []), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    })
+    return new Response(
+      JSON.stringify({
+        orders,
+        page: params.page,
+        pageSize: params.pageSize,
+        total,
+        totalPages,
+      }),
+      {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      },
+    )
   } catch (error: any) {
     console.error('Error fetching orders:', error)
-    
-    // Detaljnija greška za debugging
+
     const errorMessage = error?.message || 'Nepoznata greška'
-    const isNetworkError = errorMessage.includes('ENOTFOUND') || errorMessage.includes('fetch failed')
-    
+    const isNetworkError =
+      errorMessage.includes('ENOTFOUND') || errorMessage.includes('fetch failed')
+
     return new Response(
       JSON.stringify({
         error: isNetworkError
@@ -56,12 +66,12 @@ export const GET: APIRoute = async ({ cookies }) => {
       {
         status: 500,
         headers: { 'Content-Type': 'application/json' },
-      }
+      },
     )
   }
 }
 
-// POST - Kreiranje nove narudžbe (admin panel — koristi istu logiku kao javni checkout)
+// POST - Kreiranje nove narudžbe (admin panel — ista logika kao javni checkout)
 export const POST: APIRoute = async ({ request, cookies }) => {
   const denied = requireAdmin(cookies)
   if (denied) return denied
@@ -72,7 +82,10 @@ export const POST: APIRoute = async ({ request, cookies }) => {
 
     if (!validation.ok) {
       return new Response(
-        JSON.stringify({ error: 'Validacija nije prošla', details: validation.errors }),
+        JSON.stringify({
+          error: 'Validacija nije prošla',
+          details: validation.errors,
+        }),
         { status: 400, headers: { 'Content-Type': 'application/json' } },
       )
     }
@@ -108,4 +121,3 @@ export const POST: APIRoute = async ({ request, cookies }) => {
     )
   }
 }
-
