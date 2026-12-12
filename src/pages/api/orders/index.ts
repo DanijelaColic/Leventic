@@ -1,36 +1,43 @@
 import type { APIRoute } from 'astro'
 import {
   validateCheckoutPayload,
-  createOrderInDatabase,
   logCheckoutFailure,
 } from '../../../lib/checkoutOrder'
+import { applyServerPricing } from '../../../lib/checkoutPricing'
+import {
+  createOrderIdempotent,
+  normalizeIdempotencyKey,
+} from '../../../lib/checkoutIdempotency'
 import { createOrderAccessToken } from '../../../lib/orderAccess'
 import { stripOrderPrefix } from '../../../utils/orderNumberFormat'
-import {
-  clientIp,
-  rateLimitStatus,
-  recordRateLimitHit,
-  tooManyRequests,
-} from '../../../lib/rateLimit'
+import { clientIp, enforceRateLimit } from '../../../lib/rateLimit'
+import { jsonHeaders } from '../../../lib/httpSecurity'
 
-/**
- * Javni endpoint za kreiranje narudžbe iz checkouta.
- * Nije pod /api/admin/ — ad blockeri ne blokiraju ovaj put.
- */
 const ORDER_WINDOW_MS = 15 * 60 * 1000
 const ORDER_LIMIT = 10
 
 export const POST: APIRoute = async ({ request, clientAddress }) => {
   const ip = clientIp(request, clientAddress)
-  const limitKey = `create-order:${ip}`
-  const limited = rateLimitStatus(limitKey, ORDER_LIMIT, ORDER_WINDOW_MS)
-  if (limited.limited) {
-    return tooManyRequests(
-      limited.retryAfterSec,
-      'Previše narudžbi u kratkom vremenu. Pokušajte ponovno kasnije.',
+  const limited = await enforceRateLimit(
+    `create-order:${ip}`,
+    ORDER_LIMIT,
+    ORDER_WINDOW_MS,
+    'Previše narudžbi u kratkom vremenu. Pokušajte ponovno kasnije.',
+  )
+  if (limited) return limited
+
+  const idempotencyKey = normalizeIdempotencyKey(
+    request.headers.get('idempotency-key'),
+  )
+  if (!idempotencyKey) {
+    return new Response(
+      JSON.stringify({
+        error: 'Nedostaje Idempotency-Key',
+        code: 'MISSING_IDEMPOTENCY_KEY',
+      }),
+      { status: 400, headers: jsonHeaders() },
     )
   }
-  recordRateLimitHit(limitKey, ORDER_WINDOW_MS)
 
   const userAgent = request.headers.get('user-agent') || undefined
 
@@ -45,70 +52,120 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
     })
     return new Response(
       JSON.stringify({ error: 'Neispravan format zahtjeva' }),
-      { status: 400, headers: { 'Content-Type': 'application/json' } },
+      { status: 400, headers: jsonHeaders() },
     )
   }
 
   const validation = validateCheckoutPayload(rawBody)
-
   if (!validation.ok) {
-    const body = rawBody as Record<string, unknown>
     await logCheckoutFailure({
-      order_number: String(body.order_number || ''),
-      customer_email: String(body.customer_email || ''),
-      customer_name: String(body.customer_name || ''),
-      customer_phone: String(body.customer_phone || ''),
       error_code: 'VALIDATION_FAILED',
       error_message: validation.errors.join('; '),
       error_details: { errors: validation.errors },
-      request_payload: body as Record<string, unknown>,
       user_agent: userAgent,
     })
     return new Response(
-      JSON.stringify({ error: 'Validacija nije prošla', details: validation.errors }),
-      { status: 400, headers: { 'Content-Type': 'application/json' } },
+      JSON.stringify({
+        error: 'Validacija nije prošla',
+        details: validation.errors,
+      }),
+      { status: 400, headers: jsonHeaders() },
     )
   }
 
-  const order = validation.data
-  const result = await createOrderInDatabase(order)
+  const priced = await applyServerPricing(validation.data)
+  if (!priced.ok) {
+    await logCheckoutFailure({
+      customer_email: validation.data.customer_email,
+      error_code: 'PRICE_VERIFICATION_FAILED',
+      error_message: priced.errors.join('; '),
+      error_details: { errors: priced.errors },
+      user_agent: userAgent,
+    })
+    return new Response(
+      JSON.stringify({
+        error: 'Cijene nisu potvrđene',
+        details: priced.errors,
+        code: 'PRICE_VERIFICATION_FAILED',
+      }),
+      { status: 400, headers: jsonHeaders() },
+    )
+  }
 
-  if (result.error) {
-    const isDuplicate =
-      result.error.includes('duplicate') ||
-      result.error.includes('unique')
+  const order = priced.order
+  const result = await createOrderIdempotent(idempotencyKey, order)
+
+  if (!result.ok) {
+    if (result.code === 'RPC_UNAVAILABLE') {
+      return new Response(
+        JSON.stringify({
+          error:
+            'Checkout privremeno nije dostupan. Migracija idempotency još nije primijenjena.',
+          code: 'RPC_UNAVAILABLE',
+        }),
+        { status: 503, headers: jsonHeaders() },
+      )
+    }
+    if (result.code === 'IDEMPOTENCY_KEY_REUSED_DIFFERENT_PAYLOAD') {
+      return new Response(
+        JSON.stringify({
+          error: result.message,
+          code: result.code,
+        }),
+        { status: 409, headers: jsonHeaders() },
+      )
+    }
+    if (result.code === 'IDEMPOTENCY_IN_FLIGHT') {
+      return new Response(
+        JSON.stringify({
+          error: result.message,
+          code: result.code,
+        }),
+        { status: 409, headers: jsonHeaders() },
+      )
+    }
 
     await logCheckoutFailure({
-      order_number: order.order_number || '',
       customer_email: order.customer_email,
-      customer_name: order.customer_name,
-      customer_phone: order.customer_phone,
-      error_code: isDuplicate ? 'DUPLICATE_ORDER' : 'DATABASE_ERROR',
-      error_message: result.error,
-      request_payload: order as unknown as Record<string, unknown>,
+      error_code: result.code,
+      error_message: result.message,
       user_agent: userAgent,
     })
 
     return new Response(
       JSON.stringify({
         error: 'Narudžba nije spremljena',
-        details: result.error,
-        code: isDuplicate ? 'DUPLICATE_ORDER' : 'DATABASE_ERROR',
+        details: result.message,
+        code: result.code,
       }),
-      { status: isDuplicate ? 409 : 500, headers: { 'Content-Type': 'application/json' } },
+      { status: 500, headers: jsonHeaders() },
     )
   }
 
-  const saved = result.data as { order_number?: string }
-  const accessToken = saved.order_number
-    ? createOrderAccessToken(stripOrderPrefix(saved.order_number))
-    : ''
+  const saved = result.data
+  const short = stripOrderPrefix(saved.order_number)
+  const accessToken = createOrderAccessToken(short)
 
+  // Bez PII i bez tokena u DB — token se računa ovdje za odgovor
   return new Response(
-    JSON.stringify({ ...saved, access_token: accessToken }),
+    JSON.stringify({
+      id: saved.id,
+      order_number: saved.order_number,
+      subtotal: saved.subtotal,
+      shipping_cost: saved.shipping_cost,
+      total: saved.total,
+      status: saved.status,
+      access_token: accessToken,
+      replayed: saved.replayed,
+      email_sent: saved.email_sent,
+      customer_email_sent: saved.customer_email_sent,
+      admin_email_sent: saved.admin_email_sent,
+    }),
     {
-      status: 201,
-      headers: { 'Content-Type': 'application/json' },
+      status: saved.replayed ? 200 : 201,
+      headers: jsonHeaders(
+        saved.replayed ? { 'Idempotency-Replayed': '1' } : {},
+      ),
     },
   )
 }

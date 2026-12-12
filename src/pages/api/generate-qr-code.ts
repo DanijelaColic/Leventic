@@ -18,40 +18,20 @@ export const POST: APIRoute = async ({ request }) => {
     // Validate required fields - check for empty strings as well
     if (!amount || amount === 0 || !orderId || !firstName || !lastName || 
         firstName.trim() === '' || lastName.trim() === '') {
-      console.error('QR Code Generation Validation Failed:', {
-        amount,
-        orderId,
-        firstName,
-        lastName,
-        hasAmount: !!amount,
-        hasOrderId: !!orderId,
-        hasFirstName: !!firstName && firstName.trim() !== '',
-        hasLastName: !!lastName && lastName.trim() !== '',
-      });
+      console.error('QR Code Generation Validation Failed');
       return new Response(
         JSON.stringify({
           error: 'Missing required fields: amount, orderId, firstName, lastName',
-          received: {
-            amount,
-            orderId,
-            firstName,
-            lastName,
-          },
         }),
         {
           status: 400,
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'Cache-Control': 'no-store',
+          },
         },
       );
     }
-
-    // Debug: log input data
-    console.log('QR Code Generation Input:', {
-      amount: parseFloat(amount),
-      orderId: String(orderId),
-      firstName,
-      lastName,
-    });
 
     // Generate QR code
     const qrCodeDataUrl = await generatePDF417(

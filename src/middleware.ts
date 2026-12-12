@@ -40,6 +40,24 @@ export const onRequest: MiddlewareHandler = async (context, next) => {
     )
   }
 
+  // CSP Report-Only — ne blokira; prikuplja kršenja u konzoli / report endpointu
+  // Uključuje Unsplash, YouTube, Google Maps, data: (QR), Supabase fetch
+  const cspReportOnly = [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob: https://images.unsplash.com https://*.supabase.co",
+    "font-src 'self' data:",
+    "connect-src 'self' https://*.supabase.co https://api.resend.com",
+    "frame-src 'self' https://www.youtube.com https://www.google.com https://maps.google.com",
+    "media-src 'self' https://www.youtube.com",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join('; ')
+  response.headers.set('Content-Security-Policy-Report-Only', cspReportOnly)
+
   return response
 }
 

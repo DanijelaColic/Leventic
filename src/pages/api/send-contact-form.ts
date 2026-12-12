@@ -6,28 +6,21 @@ import {
   validatedReplyTo,
 } from '../../lib/siteContact'
 import { escapeHtml } from '../../lib/escapeHtml'
-import {
-  clientIp,
-  rateLimitStatus,
-  recordRateLimitHit,
-  tooManyRequests,
-} from '../../lib/rateLimit'
+import { clientIp, enforceRateLimit } from '../../lib/rateLimit'
+import { jsonHeaders } from '../../lib/httpSecurity'
 
 export const POST: APIRoute = async ({ request, clientAddress }) => {
   const ip = clientIp(request, clientAddress)
   const windowMs = 15 * 60 * 1000
-  const limited = rateLimitStatus(`contact:${ip}`, 5, windowMs)
-  if (limited.limited) {
-    return tooManyRequests(
-      limited.retryAfterSec,
-      'Previše poruka. Pokušajte ponovno kasnije.',
-    )
-  }
-  recordRateLimitHit(`contact:${ip}`, windowMs)
+  const limited = await enforceRateLimit(
+    `contact:${ip}`,
+    5,
+    windowMs,
+    'Previše poruka. Pokušajte ponovno kasnije.',
+  )
+  if (limited) return limited
 
   try {
-    console.log('=== Contact Form API Called ===')
-
     // Provjeri da li je API key postavljen
     const apiKey = import.meta.env.RESEND_API_KEY
     if (!apiKey) {
@@ -37,32 +30,21 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
           error: 'Email service not configured',
           details: 'RESEND_API_KEY environment variable is missing. Please configure it in Vercel dashboard.',
         }),
-        { status: 500, headers: { 'Content-Type': 'application/json' } }
+        { status: 500, headers: jsonHeaders() },
       )
     }
 
     const resend = new Resend(apiKey)
-    console.log('Request method:', request.method)
-    console.log('Request URL:', request.url)
-    console.log('Content-Type:', request.headers.get('content-type'))
-    console.log('Content-Length:', request.headers.get('content-length'))
-    
+
     // Parsiranje request body-ja - jednostavno kao u send-order-confirmation.ts
     let body
     try {
       body = await request.json()
-    } catch (jsonError) {
-      console.error('Failed to parse JSON:', jsonError)
-      // Probaj čitati kao text za debugging
-      try {
-        const clonedRequest = request.clone()
-        const textBody = await clonedRequest.text()
-        console.log('Raw request body (as text):', textBody)
-        console.log('Text body length:', textBody.length)
-      } catch (textError) {
-        console.error('Failed to read as text:', textError)
-      }
-      throw jsonError
+    } catch {
+      return new Response(JSON.stringify({ error: 'Neispravan format zahtjeva' }), {
+        status: 400,
+        headers: jsonHeaders(),
+      })
     }
 
     // Validacija podataka
@@ -99,11 +81,6 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
     const emailSubject = subject || 'Kontakt sa web stranice - Eko Leventić'
     const emailHtml = generateContactEmailHtml(name, email, subject, message)
 
-    console.log('Attempting to send email to:', CONTACT_EMAIL)
-    console.log('Email subject:', emailSubject)
-    
-    // Pošalji email kroz Resend
-    console.log('Calling Resend API...')
     let resendResponse
     try {
       resendResponse = await resend.emails.send({
@@ -113,39 +90,33 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
         subject: emailSubject,
         html: emailHtml,
       })
-      console.log('Resend response received:', JSON.stringify(resendResponse, null, 2))
-    } catch (resendError) {
-      console.error('Resend API call failed:', resendError)
+    } catch {
+      console.error('Resend API call failed')
       return new Response(
         JSON.stringify({ error: 'Poruka nije poslana. Pokušajte ponovno.' }),
-        { status: 500, headers: { 'Content-Type': 'application/json' } }
+        { status: 500, headers: jsonHeaders() },
       )
     }
 
     const { data, error } = resendResponse || {}
 
     if (error) {
-      console.error('Resend error:', error)
-      console.error('Error details:', JSON.stringify(error, null, 2))
+      console.error('Resend error')
       return new Response(
         JSON.stringify({ error: 'Poruka nije poslana. Pokušajte ponovno.' }),
-        { status: 500, headers: { 'Content-Type': 'application/json' } }
+        { status: 500, headers: jsonHeaders() },
       )
     }
 
-    console.log('Email sent successfully!')
-    console.log('Message ID:', data?.id)
-
     return new Response(
       JSON.stringify({ success: true, messageId: data?.id }),
-      { status: 200, headers: { 'Content-Type': 'application/json' } }
+      { status: 200, headers: jsonHeaders() },
     )
-  } catch (error) {
-    console.error('API error:', error)
-    console.error('Error stack:', error instanceof Error ? error.stack : 'No stack trace')
+  } catch {
+    console.error('Contact form API error')
     return new Response(
       JSON.stringify({ error: 'Poruka nije poslana. Pokušajte ponovno.' }),
-      { status: 500, headers: { 'Content-Type': 'application/json' } }
+      { status: 500, headers: jsonHeaders() },
     )
   }
 }

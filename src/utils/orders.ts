@@ -3,15 +3,15 @@ import type { Product } from '../data/products'
 // Narudžbe ne koriste cookie consent provjeru jer su esencijalne funkcionalnosti za kupnju
 export type { CartItem }
 
-const MAX_STORED_ORDERS = 5
+const MAX_STORED_ORDERS = 3
 const ORDERS_STORAGE_KEY = 'eko-leventic-orders'
 
-/** Spremi samo polja potrebna za prikaz — smanjuje localStorage footprint */
+/** Spremi samo polja potrebna za prikaz potvrde / QR — bez emaila, telefona, adrese. */
 function compactProduct(product: Product): Product {
   return {
     id: product.id,
     name: product.name,
-    description: product.description || '',
+    description: '',
     price: product.price,
     unit: product.unit || 'kom',
     emoji: product.emoji || '',
@@ -21,11 +21,30 @@ function compactProduct(product: Product): Product {
 
 function compactOrder(order: Order): Order {
   return {
-    ...order,
+    id: order.id,
+    orderNumber: order.orderNumber,
+    // Minimalni podaci za HUB3 QR (ime/prezime) — bez kontakt/adresnih PII
+    customer: {
+      firstName: order.customer.firstName,
+      lastName: order.customer.lastName,
+      email: '',
+      phone: '',
+      address: '',
+      city: '',
+      postalCode: '',
+      country: order.customer.country || 'Hrvatska',
+    },
     items: order.items.map((item) => ({
       quantity: item.quantity,
       product: compactProduct(item.product),
     })),
+    subtotal: order.subtotal,
+    shipping: order.shipping,
+    total: order.total,
+    status: order.status,
+    createdAt: order.createdAt,
+    paymentReference: order.paymentReference,
+    deliveryMethod: order.deliveryMethod,
   }
 }
 
@@ -85,15 +104,15 @@ export function saveOrder(order: Order): boolean {
     localStorage.setItem(ORDERS_STORAGE_KEY, JSON.stringify(trimmed))
     return true
   } catch (error) {
-    console.warn('saveOrder failed, retrying with only current order:', error)
+    console.warn('saveOrder failed, retrying with only current order')
     try {
       localStorage.setItem(
         ORDERS_STORAGE_KEY,
         JSON.stringify([compactOrder(order)]),
       )
       return true
-    } catch (retryError) {
-      console.warn('saveOrder completely failed (non-critical):', retryError)
+    } catch {
+      console.warn('saveOrder completely failed (non-critical)')
       return false
     }
   }
@@ -103,8 +122,6 @@ export function saveOrder(order: Order): boolean {
  * Dohvaća sve narudžbe iz localStorage
  */
 export function getOrders(): Order[] {
-  // Narudžbe su esencijalne za kupnju - rade uvijek, bez obzira na cookie consent
-  // Ovo je potrebno jer korisnik mora moći vidjeti svoje narudžbe prije nego što prihvati kolačiće
   const saved = localStorage.getItem(ORDERS_STORAGE_KEY)
   if (!saved) return []
   try {
@@ -120,20 +137,16 @@ export function getOrders(): Order[] {
  */
 export function getOrderById(orderId: string): Order | null {
   const orders = getOrders()
-  
-  // Probaj pronaći s točnim ID-om
+
   let order = orders.find((o) => o.id === orderId)
-  
-  // Ako nije pronađen i orderId ne sadrži #, probaj s #
+
   if (!order && !orderId.startsWith('#')) {
     order = orders.find((o) => o.id === `#${orderId}`)
   }
-  
-  // Ako nije pronađen i orderId sadrži #, probaj bez #
+
   if (!order && orderId.startsWith('#')) {
     order = orders.find((o) => o.id === orderId.substring(1))
   }
-  
+
   return order || null
 }
-

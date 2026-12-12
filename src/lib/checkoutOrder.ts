@@ -190,11 +190,12 @@ export async function createOrderInDatabase(
       .single()
 
     if (!error) {
+      // Bez PII u logovima (email, ime, telefon)
       console.log('[checkoutOrder] Order saved:', {
         id: (data as { id?: string })?.id,
         order_number: orderToInsert.order_number,
-        customer_email: order.customer_email,
         total: order.total,
+        item_count: order.items.length,
       })
       return { data, error: null }
     }
@@ -208,7 +209,6 @@ export async function createOrderInDatabase(
       code: error.code,
       message: error.message,
       order_number: orderToInsert.order_number,
-      customer_email: order.customer_email,
     })
 
     if (isDuplicate && attempt < maxAttempts - 1) {
@@ -250,7 +250,12 @@ export async function logCheckoutFailure(
     user_agent: failure.user_agent || null,
   }
 
-  console.error('[checkoutOrder] CHECKOUT FAILURE:', JSON.stringify(row))
+  // Log bez osobnih podataka i bez cijelog request_payload
+  console.error('[checkoutOrder] CHECKOUT FAILURE:', {
+    error_code: row.error_code,
+    error_message: row.error_message,
+    order_number: row.order_number,
+  })
 
   try {
     const { error } = await supabaseAdmin.from('checkout_failures').insert([row])
@@ -260,6 +265,6 @@ export async function logCheckoutFailure(
       console.error('[checkoutOrder] Could not save failure to DB:', error.message)
     }
   } catch (e) {
-    console.error('[checkoutOrder] logCheckoutFailure exception:', e)
+    console.error('[checkoutOrder] logCheckoutFailure exception')
   }
 }

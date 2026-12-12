@@ -40,6 +40,7 @@ const requiredVars = {
   'PUBLIC_SUPABASE_ANON_KEY': 'Supabase Anon Key',
   'SUPABASE_SERVICE_ROLE_KEY': 'Supabase Service Role Key',
   'ADMIN_PASSWORD': 'Admin Password',
+  'ADMIN_SESSION_SECRET': 'Admin Session Secret (odvojen od lozinke)',
 }
 
 let allOk = true
@@ -68,6 +69,16 @@ for (const [varName, description] of Object.entries(requiredVars)) {
         console.log(
           `❌ ${varName}: postavljeno, ali preslabo (prekratko ili sadrži predvidivu riječ)`,
         )
+        allOk = false
+      } else {
+        console.log(`✅ ${varName}: Postavljeno`)
+      }
+    } else if (varName === 'ADMIN_SESSION_SECRET') {
+      if (value.length < 32) {
+        console.log(`❌ ${varName}: prekratko (min. 32 znaka, openssl rand -base64 48)`)
+        allOk = false
+      } else if (value === (envContent.match(/^ADMIN_PASSWORD=(.+)$/m)?.[1] || '').trim()) {
+        console.log(`❌ ${varName}: ne smije biti jednak ADMIN_PASSWORD`)
         allOk = false
       } else {
         console.log(`✅ ${varName}: Postavljeno`)

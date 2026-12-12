@@ -1,11 +1,7 @@
 import type { APIRoute } from 'astro'
 import { logCheckoutFailure } from '../../lib/checkoutOrder'
-import {
-  clientIp,
-  rateLimitStatus,
-  recordRateLimitHit,
-  tooManyRequests,
-} from '../../lib/rateLimit'
+import { clientIp, enforceRateLimit } from '../../lib/rateLimit'
+import { jsonHeaders } from '../../lib/httpSecurity'
 
 /**
  * Klijent poziva kad checkout potpuno ne uspije (npr. mreža + localStorage).
@@ -13,12 +9,13 @@ import {
  */
 export const POST: APIRoute = async ({ request, clientAddress }) => {
   const ip = clientIp(request, clientAddress)
-  const windowMs = 15 * 60 * 1000
-  const limited = rateLimitStatus(`checkout-log:${ip}`, 20, windowMs)
-  if (limited.limited) {
-    return tooManyRequests(limited.retryAfterSec, 'Previše zahtjeva.')
-  }
-  recordRateLimitHit(`checkout-log:${ip}`, windowMs)
+  const limited = await enforceRateLimit(
+    `checkout-log:${ip}`,
+    20,
+    15 * 60 * 1000,
+    'Previše zahtjeva.',
+  )
+  if (limited) return limited
 
   try {
     const body = await request.json()
@@ -32,19 +29,28 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
       error_code: body.error_code || 'CLIENT_CHECKOUT_FAILED',
       error_message: body.error_message || 'Nepoznata greška na klijentu',
       error_details: body.error_details,
-      request_payload: body.request_payload,
+      // Bez potpunog request_payload s PII u logovima/DB ako nije nužno —
+      // zadrži samo sažetak stavki bez kontakt podataka
+      request_payload: body.request_payload
+        ? {
+            item_count: Array.isArray(body.request_payload.items)
+              ? body.request_payload.items.length
+              : undefined,
+            total: body.request_payload.total,
+          }
+        : undefined,
       user_agent: userAgent,
     })
 
     return new Response(JSON.stringify({ logged: true }), {
       status: 200,
-      headers: { 'Content-Type': 'application/json' },
+      headers: jsonHeaders(),
     })
-  } catch (error: unknown) {
-    console.error('[log-checkout-failure] Error:', error)
+  } catch {
+    console.error('[log-checkout-failure] Error')
     return new Response(JSON.stringify({ logged: false }), {
       status: 500,
-      headers: { 'Content-Type': 'application/json' },
+      headers: jsonHeaders(),
     })
   }
 }

@@ -1,10 +1,10 @@
 import type { APIRoute } from 'astro'
-import { requireAdmin } from '../../../../lib/adminAuth'
+import { requireAdminMutation } from '../../../../lib/adminAuth'
 import { supabaseAdmin } from '../../../../lib/supabase'
 
 // PUT - Ažuriranje proizvoda
 export const PUT: APIRoute = async ({ params, request, cookies }) => {
-  const denied = requireAdmin(cookies)
+  const denied = requireAdminMutation(request, cookies)
   if (denied) return denied
 
   try {
@@ -16,8 +16,6 @@ export const PUT: APIRoute = async ({ params, request, cookies }) => {
     if (updatesToSend.available !== undefined) {
       updatesToSend.available = Boolean(updatesToSend.available)
     }
-    
-    console.log('Updating product - available value:', updatesToSend.available, 'type:', typeof updatesToSend.available)
     
     // Ažuriraj proizvod (sada bi available kolona trebala postojati)
     const { data, error } = await supabaseAdmin
@@ -57,8 +55,8 @@ export const PUT: APIRoute = async ({ params, request, cookies }) => {
 }
 
 // DELETE - Brisanje proizvoda
-export const DELETE: APIRoute = async ({ params, cookies }) => {
-  const denied = requireAdmin(cookies)
+export const DELETE: APIRoute = async ({ params, request, cookies }) => {
+  const denied = requireAdminMutation(request, cookies)
   if (denied) return denied
 
   try {

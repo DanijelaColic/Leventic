@@ -11,65 +11,65 @@ export default function OrderConfirmation({
   orderId,
   accessToken = '',
 }: OrderConfirmationProps) {
-  console.log('[OrderConfirmation] Component rendered with orderId:', orderId)
-  
   const [order, setOrder] = useState<Order | null>(null)
   const [loading, setLoading] = useState(true)
+  const [accessError, setAccessError] = useState<string | null>(null)
   const [qrCode, setQrCode] = useState<string | null>(null)
   const [qrCodeLoading, setQrCodeLoading] = useState(false)
 
   useEffect(() => {
-    console.log('[OrderConfirmation] useEffect triggered with orderId:', orderId)
     const fetchOrder = async () => {
-      // First try to get from localStorage
-      let foundOrder = getOrderById(orderId)
-      console.log('[OrderConfirmation] Initial check:', {
-        foundOrder: !!foundOrder,
-        orderId,
-      })
+      setAccessError(null)
 
-      // If not found in localStorage, try to fetch from Supabase
-      if (!foundOrder) {
-        console.log(`[OrderConfirmation] Order not found in localStorage, fetching from API with orderId: ${orderId}`)
+      // S tokenom: API je izvor istine (istek poveznice ne smije pasti na localStorage)
+      if (accessToken) {
         try {
-          const query = accessToken
-            ? `?t=${encodeURIComponent(accessToken)}`
-            : ''
           const response = await fetch(
-            `/api/orders/${encodeURIComponent(orderId)}${query}`,
+            `/api/orders/${encodeURIComponent(orderId)}?t=${encodeURIComponent(accessToken)}`,
           )
-          console.log(`[OrderConfirmation] API response status: ${response.status}`)
           if (response.ok) {
-            const orderData = await response.json()
-            console.log(`[OrderConfirmation] Order fetched from API:`, orderData)
-            foundOrder = orderData
-            // Backup u localStorage — ne blokira prikaz potvrde
-            if (foundOrder) {
-              saveOrder(foundOrder)
-            }
-          } else {
-            const errorData = await response.json()
-            console.error(`[OrderConfirmation] API error:`, {
-              status: response.status,
-              error: errorData,
-              orderId,
-            })
+            const orderData = (await response.json()) as Order
+            setOrder(orderData)
+            saveOrder(orderData)
+            setLoading(false)
+            return
           }
-        } catch (error) {
-          console.error('[OrderConfirmation] Error fetching order from API:', error)
+          const errorData = await response.json().catch(() => ({} as { error?: string; code?: string }))
+          if (
+            response.status === 410 ||
+            errorData.code === 'ORDER_LINK_EXPIRED' ||
+            errorData.code === 'ORDER_LINK_LEGACY_DISABLED'
+          ) {
+            setAccessError(
+              errorData.error ||
+                'Poveznica za pregled narudžbe je istekla. Za podatke o plaćanju kontaktirajte nas.',
+            )
+            setOrder(null)
+            setLoading(false)
+            return
+          }
+          setAccessError(
+            errorData.error || 'Poveznica za pregled narudžbe nije valjana.',
+          )
+          setOrder(null)
+          setLoading(false)
+          return
+        } catch {
+          setAccessError('Greška pri dohvaćanju narudžbe. Pokušajte ponovno.')
+          setLoading(false)
+          return
         }
-      } else {
-        console.log(`[OrderConfirmation] Order found in localStorage:`, foundOrder)
       }
 
-      setOrder(foundOrder)
+      // Bez tokena: samo lokalni backup odmah nakon checkouta
+      const local = getOrderById(orderId)
+      setOrder(local)
+      if (!local) {
+        setAccessError(
+          'Poveznica za pregled narudžbe nije valjana. Otvorite poveznicu iz emaila potvrde.',
+        )
+      }
       setLoading(false)
-
-      // Email se NE šalje iz ove komponente - šalje se SAMO u checkout procesu kada se narudžba kreira
-      // Ova komponenta samo prikazuje QR kod i detalje narudžbe
-      console.log('[OrderConfirmation] Order loaded, email was already sent during checkout process')
-
-      // Note: QR code generation will happen in separate useEffect when order state is set
     }
 
     fetchOrder()
@@ -79,13 +79,6 @@ export default function OrderConfirmation({
   // This ensures QR code is generated AFTER order state is set, whether from localStorage or API
   useEffect(() => {
     if (order && !qrCode && !qrCodeLoading) {
-      console.log('[OrderConfirmation] Order loaded in state, generating QR code:', {
-        orderId: order.id,
-        total: order.total,
-        firstName: order.customer.firstName,
-        lastName: order.customer.lastName,
-      })
-      // Ensure we have all required data before generating QR code
       if (
         order.total &&
         order.id &&
@@ -93,77 +86,42 @@ export default function OrderConfirmation({
         order.customer.lastName
       ) {
         generateQRCode(order)
-      } else {
-        console.error('[OrderConfirmation] Missing required data for QR code generation:', {
-          total: order.total,
-          id: order.id,
-          firstName: order.customer.firstName,
-          lastName: order.customer.lastName,
-        })
       }
-    } else if (order && qrCode) {
-      console.log('[OrderConfirmation] QR code already exists, skipping generation')
-    } else if (!order) {
-      console.log('[OrderConfirmation] Order not loaded yet, waiting...')
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [order, qrCode, qrCodeLoading]) // Generate QR code whenever order changes
+  }, [order, qrCode, qrCodeLoading])
 
   const generateQRCode = async (order: Order) => {
-    console.log('[generateQRCode] Starting QR code generation for order:', order.id)
     setQrCodeLoading(true)
     try {
-      // Validate required fields before making request
       if (!order.total || !order.id || !order.customer.firstName || !order.customer.lastName) {
-        console.error('[generateQRCode] Missing required fields:', {
-          total: order.total,
-          id: order.id,
-          firstName: order.customer.firstName,
-          lastName: order.customer.lastName,
-        })
         setQrCodeLoading(false)
         return
       }
 
-      const requestBody = {
-        amount: order.total,
-        orderId: order.id,
-        firstName: order.customer.firstName.trim(),
-        lastName: order.customer.lastName.trim(),
-      }
-      console.log('[generateQRCode] Request body:', requestBody)
-      
       const response = await fetch('/api/generate-qr-code', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify(requestBody),
+        body: JSON.stringify({
+          amount: order.total,
+          orderId: order.id,
+          firstName: order.customer.firstName.trim(),
+          lastName: order.customer.lastName.trim(),
+        }),
       })
-
-      console.log('[generateQRCode] Response status:', response.status)
 
       if (response.ok) {
         const data = await response.json()
-        console.log('[generateQRCode] QR code received, length:', data.qrCode?.length || 0)
         if (data.qrCode) {
           setQrCode(data.qrCode)
-          console.log('[generateQRCode] QR code set in state successfully')
-        } else {
-          console.error('[generateQRCode] QR code data is missing in response:', data)
         }
-      } else {
-        const errorData = await response.json().catch(() => ({ error: 'Failed to parse error response' }))
-        console.error('[generateQRCode] Failed to generate QR code:', {
-          status: response.status,
-          error: errorData,
-        })
       }
-    } catch (error) {
-      console.error('[generateQRCode] Error generating QR code:', error)
+    } catch {
+      console.error('[generateQRCode] Error generating QR code')
     } finally {
       setQrCodeLoading(false)
-      console.log('[generateQRCode] QR code loading finished')
     }
   }
 
@@ -180,7 +138,13 @@ export default function OrderConfirmation({
     return (
       <div className="text-center py-12">
         <p className="text-lg text-red-600 mb-4">
-          Narudžba nije pronađena
+          {accessError || 'Narudžba nije pronađena'}
+        </p>
+        <p className="text-sm text-gray-600 mb-4">
+          Za pomoć pišite na{' '}
+          <a className="underline" href={contactMailtoHref('Upit o narudžbi')}>
+            {CONTACT_EMAIL}
+          </a>
         </p>
         <a
           href="/shop"

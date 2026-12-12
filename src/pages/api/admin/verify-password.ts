@@ -2,25 +2,31 @@ import type { APIRoute } from 'astro'
 import {
   createSessionToken,
   getAdminPassword,
+  getAdminSessionSecret,
   passwordLooksWeak,
   passwordsMatch,
   setAdminCookie,
 } from '../../../lib/adminAuth'
+import { requireAllowedOrigin } from '../../../lib/csrf'
 import {
   clientIp,
-  rateLimitStatus,
-  recordRateLimitHit,
+  hitRateLimit,
+  isRateLimited,
   resetRateLimit,
   tooManyRequests,
 } from '../../../lib/rateLimit'
+import { jsonHeaders } from '../../../lib/httpSecurity'
 
 const WINDOW_MS = 15 * 60 * 1000
 const MAX_ATTEMPTS = 8
 
 export const POST: APIRoute = async ({ request, cookies, clientAddress }) => {
+  const csrf = requireAllowedOrigin(request)
+  if (csrf) return csrf
+
   const ip = clientIp(request, clientAddress)
   const key = `admin-login:${ip}`
-  const status = rateLimitStatus(key, MAX_ATTEMPTS, WINDOW_MS)
+  const status = await isRateLimited(key, MAX_ATTEMPTS, WINDOW_MS)
   if (status.limited) {
     return tooManyRequests(
       status.retryAfterSec,
@@ -33,12 +39,13 @@ export const POST: APIRoute = async ({ request, cookies, clientAddress }) => {
     const password = typeof body?.password === 'string' ? body.password : ''
     const expected = getAdminPassword()
 
-    // Bez ADMIN_PASSWORD nema prijave ni sesije (ne otkrivaj konfiguraciju klijentu)
-    if (!expected) {
-      console.error('[admin] ADMIN_PASSWORD nije postavljen — prijava odbijena')
+    if (!expected || !getAdminSessionSecret()) {
+      console.error(
+        '[admin] ADMIN_PASSWORD ili ADMIN_SESSION_SECRET nije postavljen — prijava odbijena',
+      )
       return new Response(JSON.stringify({ error: 'Prijava nije dostupna' }), {
         status: 503,
-        headers: { 'Content-Type': 'application/json' },
+        headers: jsonHeaders(),
       })
     }
 
@@ -49,25 +56,24 @@ export const POST: APIRoute = async ({ request, cookies, clientAddress }) => {
     }
 
     if (!passwordsMatch(password, expected)) {
-      recordRateLimitHit(key, WINDOW_MS)
+      await hitRateLimit(key, MAX_ATTEMPTS, WINDOW_MS)
       return new Response(JSON.stringify({ error: 'Neispravna lozinka' }), {
         status: 401,
-        headers: { 'Content-Type': 'application/json' },
+        headers: jsonHeaders(),
       })
     }
 
     resetRateLimit(key)
-    // httpOnly cookie — JavaScript na stranici je ne može pročitati ni falsificirati
     setAdminCookie(cookies, createSessionToken())
 
     return new Response(JSON.stringify({ success: true }), {
       status: 200,
-      headers: { 'Content-Type': 'application/json' },
+      headers: jsonHeaders(),
     })
   } catch {
     return new Response(JSON.stringify({ error: 'Neispravan zahtjev' }), {
       status: 400,
-      headers: { 'Content-Type': 'application/json' },
+      headers: jsonHeaders(),
     })
   }
 }

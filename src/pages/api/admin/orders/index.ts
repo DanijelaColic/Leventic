@@ -1,15 +1,17 @@
 import type { APIRoute } from 'astro'
-import { requireAdmin } from '../../../../lib/adminAuth'
+import { requireAdmin, requireAdminMutation } from '../../../../lib/adminAuth'
 import { supabaseAdmin } from '../../../../lib/supabase'
 import {
   validateCheckoutPayload,
   createOrderInDatabase,
   logCheckoutFailure,
 } from '../../../../lib/checkoutOrder'
+import { applyServerPricing } from '../../../../lib/checkoutPricing'
 import {
   fetchOrdersPage,
   parseOrderListParams,
 } from '../../../../lib/adminOrdersQuery'
+import { jsonHeaders } from '../../../../lib/httpSecurity'
 
 // GET - Paginirani popis narudžbi (cijela baza, 50/str., filter + pretraga)
 export const GET: APIRoute = async ({ cookies, url }) => {
@@ -47,11 +49,11 @@ export const GET: APIRoute = async ({ cookies, url }) => {
       }),
       {
         status: 200,
-        headers: { 'Content-Type': 'application/json' },
+        headers: jsonHeaders(),
       },
     )
   } catch (error: any) {
-    console.error('Error fetching orders:', error)
+    console.error('Error fetching orders')
 
     const errorMessage = error?.message || 'Nepoznata greška'
     const isNetworkError =
@@ -73,7 +75,7 @@ export const GET: APIRoute = async ({ cookies, url }) => {
 
 // POST - Kreiranje nove narudžbe (admin panel — ista logika kao javni checkout)
 export const POST: APIRoute = async ({ request, cookies }) => {
-  const denied = requireAdmin(cookies)
+  const denied = requireAdminMutation(request, cookies)
   if (denied) return denied
 
   try {
@@ -86,38 +88,48 @@ export const POST: APIRoute = async ({ request, cookies }) => {
           error: 'Validacija nije prošla',
           details: validation.errors,
         }),
-        { status: 400, headers: { 'Content-Type': 'application/json' } },
+        { status: 400, headers: jsonHeaders() },
       )
     }
 
-    const order = validation.data
+    const priced = await applyServerPricing(validation.data)
+    if (!priced.ok) {
+      return new Response(
+        JSON.stringify({
+          error: 'Cijene nisu potvrđene',
+          details: priced.errors,
+        }),
+        { status: 400, headers: jsonHeaders() },
+      )
+    }
+
+    const order = priced.order
     const result = await createOrderInDatabase(order)
 
     if (result.error) {
       await logCheckoutFailure({
         order_number: order.order_number,
-        customer_email: order.customer_email,
         error_code: 'ADMIN_CREATE_FAILED',
         error_message: result.error,
       })
       return new Response(
         JSON.stringify({ error: 'Failed to create order', details: result.error }),
-        { status: 500, headers: { 'Content-Type': 'application/json' } },
+        { status: 500, headers: jsonHeaders() },
       )
     }
 
     return new Response(JSON.stringify(result.data), {
       status: 201,
-      headers: { 'Content-Type': 'application/json' },
+      headers: jsonHeaders(),
     })
   } catch (error: any) {
-    console.error('[API] Error creating order:', error)
+    console.error('[API] Error creating order')
     return new Response(
       JSON.stringify({
         error: 'Failed to create order',
         details: error?.message || 'Unknown error',
       }),
-      { status: 500, headers: { 'Content-Type': 'application/json' } },
+      { status: 500, headers: jsonHeaders() },
     )
   }
 }

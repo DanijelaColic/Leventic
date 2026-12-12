@@ -1,6 +1,7 @@
 import type { APIRoute } from 'astro'
-import { requireAdmin } from '../../../../lib/adminAuth'
+import { requireAdminMutation } from '../../../../lib/adminAuth'
 import { supabaseAdmin } from '../../../../lib/supabase'
+import { jsonHeaders } from '../../../../lib/httpSecurity'
 
 const ORDER_STATUSES = [
   'pending',
@@ -12,7 +13,7 @@ const ORDER_STATUSES = [
 
 // PUT - Ažuriranje statusa narudžbe (ostala polja se ne primaju s klijenta)
 export const PUT: APIRoute = async ({ params, request, cookies }) => {
-  const denied = requireAdmin(cookies)
+  const denied = requireAdminMutation(request, cookies)
   if (denied) return denied
 
   try {
@@ -24,7 +25,7 @@ export const PUT: APIRoute = async ({ params, request, cookies }) => {
     if (typeof status !== 'string' || !allowed.includes(status)) {
       return new Response(JSON.stringify({ error: 'Nepoznat status narudžbe' }), {
         status: 400,
-        headers: { 'Content-Type': 'application/json' },
+        headers: jsonHeaders(),
       })
     }
 
@@ -38,20 +39,20 @@ export const PUT: APIRoute = async ({ params, request, cookies }) => {
 
     return new Response(JSON.stringify(data[0]), {
       status: 200,
-      headers: { 'Content-Type': 'application/json' },
+      headers: jsonHeaders(),
     })
   } catch (error) {
-    console.error('Error updating order:', error)
+    console.error('Error updating order')
     return new Response(JSON.stringify({ error: 'Failed to update order' }), {
       status: 500,
-      headers: { 'Content-Type': 'application/json' },
+      headers: jsonHeaders(),
     })
   }
 }
 
 // DELETE - Brisanje narudžbe
-export const DELETE: APIRoute = async ({ params, cookies }) => {
-  const denied = requireAdmin(cookies)
+export const DELETE: APIRoute = async ({ params, request, cookies }) => {
+  const denied = requireAdminMutation(request, cookies)
   if (denied) return denied
 
   try {
@@ -63,13 +64,13 @@ export const DELETE: APIRoute = async ({ params, cookies }) => {
 
     return new Response(JSON.stringify({ success: true }), {
       status: 200,
-      headers: { 'Content-Type': 'application/json' },
+      headers: jsonHeaders(),
     })
   } catch (error) {
-    console.error('Error deleting order:', error)
+    console.error('Error deleting order')
     return new Response(JSON.stringify({ error: 'Failed to delete order' }), {
       status: 500,
-      headers: { 'Content-Type': 'application/json' },
+      headers: jsonHeaders(),
     })
   }
 }

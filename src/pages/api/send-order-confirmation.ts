@@ -10,12 +10,12 @@ import { supabaseAdmin, type DbOrder } from '../../lib/supabase'
 import { createOrderAccessToken, verifyOrderAccessToken } from '../../lib/orderAccess'
 import { stripOrderPrefix, toDbOrderNumber } from '../../utils/orderNumberFormat'
 import { escapeHtml } from '../../lib/escapeHtml'
+import { clientIp, enforceRateLimit } from '../../lib/rateLimit'
+import { jsonHeaders } from '../../lib/httpSecurity'
 import {
-  clientIp,
-  rateLimitStatus,
-  recordRateLimitHit,
-  tooManyRequests,
-} from '../../lib/rateLimit'
+  getCheckoutEmailStatus,
+  markCheckoutEmailSent,
+} from '../../lib/checkoutIdempotency'
 
 const resend = new Resend(import.meta.env.RESEND_API_KEY)
 
@@ -65,25 +65,36 @@ function emailOrderFromDb(db: DbOrder, confirmUrl: string) {
 
 export const POST: APIRoute = async ({ request, clientAddress }) => {
   const ip = clientIp(request, clientAddress)
-  const limitKey = `order-email:${ip}`
-  const windowMs = 15 * 60 * 1000
-  const limited = rateLimitStatus(limitKey, 8, windowMs)
-  if (limited.limited) {
-    return tooManyRequests(limited.retryAfterSec, 'Previše zahtjeva. Pokušajte kasnije.')
-  }
-  recordRateLimitHit(limitKey, windowMs)
+  const limited = await enforceRateLimit(
+    `order-email:${ip}`,
+    8,
+    15 * 60 * 1000,
+    'Previše zahtjeva. Pokušajte kasnije.',
+  )
+  if (limited) return limited
 
   try {
     const body = await request.json()
     const orderId = typeof body?.id === 'string' ? body.id : ''
     const accessToken = typeof body?.accessToken === 'string' ? body.accessToken : ''
+    const idempotencyKey =
+      typeof body?.idempotencyKey === 'string' ? body.idempotencyKey : ''
+    // Replay već obrađene narudžbe: klijent šalje skipEmail ako je email_sent=true
+    const skipEmail = Boolean(body?.skipEmail)
 
     // Sadržaj i primatelj dolaze iz baze, ne iz tijela zahtjeva
     if (!orderId || !verifyOrderAccessToken(orderId, accessToken)) {
       return new Response(JSON.stringify({ error: 'Unauthorized' }), {
         status: 401,
-        headers: { 'Content-Type': 'application/json' },
+        headers: jsonHeaders(),
       })
+    }
+
+    if (skipEmail) {
+      return new Response(
+        JSON.stringify({ success: true, skipped: true, reason: 'already_sent_or_replay' }),
+        { status: 200, headers: jsonHeaders() },
+      )
     }
 
     const { data: dbOrder, error: dbError } = await supabaseAdmin
@@ -95,7 +106,7 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
     if (dbError || !dbOrder) {
       return new Response(JSON.stringify({ error: 'Order not found' }), {
         status: 404,
-        headers: { 'Content-Type': 'application/json' },
+        headers: jsonHeaders(),
       })
     }
 
@@ -103,62 +114,121 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
     const confirmUrl = `https://eko-leventic.hr/order-confirmation?orderId=${encodeURIComponent(shortNumber)}&t=${encodeURIComponent(createOrderAccessToken(shortNumber))}`
     const order = emailOrderFromDb(dbOrder as DbOrder, confirmUrl)
 
-    // Generiraj HTML email body za kupca
-    const customerEmailHtml = generateEmailHtml(order)
-    
-    // Generiraj HTML email body za admina
-    const adminEmailHtml = generateAdminNotificationHtml(order)
+    const emailStatus = await getCheckoutEmailStatus(dbOrder.order_number)
+    // Preferiraj ključ iz DB retka — AND s order_number mora pogoditi isti zapis
+    const keyForMark = emailStatus?.idempotency_key || idempotencyKey || null
 
-    // Provjeri da li postoji RESEND_API_KEY
-    if (!import.meta.env.RESEND_API_KEY) {
-      console.error('RESEND_API_KEY is not set')
-      // Ne vraćaj grešku korisniku, samo logiraj
+    // Neovisno: šalji samo ono što još nije uspjelo (bez nove narudžbe)
+    let customerSent = Boolean(emailStatus?.customer_email_sent)
+    let adminSent = Boolean(emailStatus?.admin_email_sent)
+
+    if (customerSent && adminSent) {
       return new Response(
-        JSON.stringify({ success: false, error: 'Email service not configured' }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } }
+        JSON.stringify({
+          success: true,
+          skipped: true,
+          reason: 'both_already_sent',
+          customer_email_sent: true,
+          admin_email_sent: true,
+        }),
+        { status: 200, headers: jsonHeaders() },
       )
     }
 
+    if (!import.meta.env.RESEND_API_KEY) {
+      console.error('RESEND_API_KEY is not set')
+      return new Response(
+        JSON.stringify({ success: false, error: 'Email service not configured' }),
+        { status: 200, headers: jsonHeaders() },
+      )
+    }
+
+    const customerEmailHtml = generateEmailHtml(order)
+    const adminEmailHtml = generateAdminNotificationHtml(order)
     const customerReplyTo = validatedReplyTo(dbOrder.customer_email)
 
-    // Primatelj je email spremljen uz narudžbu, ne onaj iz zahtjeva
-    const customerEmailResult = await resend.emails.send({
-      from: RESEND_FROM_ORDERS, // Verificirana domena – ne Gmail
-      to: dbOrder.customer_email,
-      replyTo: CONTACT_EMAIL,
-      subject: `Potvrda narudžbe ${order.id} - Eko Leventić`,
-      html: customerEmailHtml,
-    })
+    let customerMessageId: string | undefined
+    let adminMessageId: string | undefined
 
-    if (customerEmailResult.error) {
-      console.error('Resend error (customer email):', customerEmailResult.error)
-      // Ne zaustavljaj proces ako customer email ne uspije, ali logiraj
+    if (!customerSent) {
+      // Resend: drugi arg = CreateEmailRequestOptions.idempotencyKey (HTTP Idempotency-Key)
+      const customerEmailResult = await resend.emails.send(
+        {
+          from: RESEND_FROM_ORDERS,
+          to: dbOrder.customer_email,
+          replyTo: CONTACT_EMAIL,
+          subject: `Potvrda narudžbe ${order.id} - Eko Leventić`,
+          html: customerEmailHtml,
+        },
+        {
+          idempotencyKey: `eko-leventic-order-customer-${shortNumber}`,
+        },
+      )
+
+      if (customerEmailResult.error) {
+        console.error('Resend error (customer email)')
+      } else {
+        // Flag tek nakon updated:true — inače retry (Resend idempotency sprječava duplikat)
+        const marked = await markCheckoutEmailSent({
+          idempotencyKey: keyForMark,
+          orderNumber: dbOrder.order_number,
+          channel: 'customer',
+        })
+        if (marked) {
+          customerSent = true
+          customerMessageId = customerEmailResult.data?.id
+        } else {
+          console.error(
+            'mark_checkout_email_sent updated:false (customer) — flag not persisted',
+          )
+        }
+      }
     }
 
-    // Pošalji obavijest o novoj narudžbi adminu
-    const adminEmailResult = await resend.emails.send({
-      from: RESEND_FROM_ORDERS, // Verificirana domena – ne Gmail
-      to: CONTACT_EMAIL,
-      ...(customerReplyTo ? { replyTo: customerReplyTo } : {}),
-      subject: `Nova narudžba ${order.id} - Eko Leventić`,
-      html: adminEmailHtml,
-    })
+    if (!adminSent) {
+      const adminEmailResult = await resend.emails.send(
+        {
+          from: RESEND_FROM_ORDERS,
+          to: CONTACT_EMAIL,
+          ...(customerReplyTo ? { replyTo: customerReplyTo } : {}),
+          subject: `Nova narudžba ${order.id} - Eko Leventić`,
+          html: adminEmailHtml,
+        },
+        {
+          idempotencyKey: `eko-leventic-order-admin-${shortNumber}`,
+        },
+      )
 
-    if (adminEmailResult.error) {
-      console.error('Resend error (admin email):', adminEmailResult.error)
-      // Ne zaustavljaj proces ako admin email ne uspije, ali logiraj
+      if (adminEmailResult.error) {
+        console.error('Resend error (admin email)')
+      } else {
+        const marked = await markCheckoutEmailSent({
+          idempotencyKey: keyForMark,
+          orderNumber: dbOrder.order_number,
+          channel: 'admin',
+        })
+        if (marked) {
+          adminSent = true
+          adminMessageId = adminEmailResult.data?.id
+        } else {
+          console.error(
+            'mark_checkout_email_sent updated:false (admin) — flag not persisted',
+          )
+        }
+      }
     }
 
-    // Vrati uspjeh ako je barem jedan email poslan
-    const success = !customerEmailResult.error || !adminEmailResult.error
+    const success = customerSent && adminSent
 
     return new Response(
-      JSON.stringify({ 
-        success, 
-        customerMessageId: customerEmailResult.data?.id,
-        adminMessageId: adminEmailResult.data?.id 
+      JSON.stringify({
+        success,
+        customer_email_sent: customerSent,
+        admin_email_sent: adminSent,
+        customerMessageId,
+        adminMessageId,
       }),
-      { status: 200, headers: { 'Content-Type': 'application/json' } }
+      { status: 200, headers: jsonHeaders() },
     )
   } catch (error) {
     console.error('API error:', error)

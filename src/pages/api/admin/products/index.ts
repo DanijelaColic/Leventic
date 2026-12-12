@@ -1,5 +1,5 @@
 import type { APIRoute } from 'astro'
-import { requireAdmin } from '../../../../lib/adminAuth'
+import { requireAdmin, requireAdminMutation } from '../../../../lib/adminAuth'
 import { supabaseAdmin } from '../../../../lib/supabase'
 
 // GET - Dohvaćanje svih proizvoda
@@ -58,7 +58,7 @@ export const GET: APIRoute = async ({ cookies }) => {
 
 // POST - Dodavanje novog proizvoda
 export const POST: APIRoute = async ({ request, cookies }) => {
-  const denied = requireAdmin(cookies)
+  const denied = requireAdminMutation(request, cookies)
   if (denied) return denied
 
   try {

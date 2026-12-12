@@ -440,7 +440,12 @@ export async function* iterateFilteredOrders(
   }
 }
 
+/** CSV ćelija + zaštita od formula injection (=, +, -, @, tab, CR). */
 export function csvEscape(value: unknown): string {
   const raw = String(value ?? '')
-  return `"${raw.replace(/"/g, '""')}"`
+  const escaped = raw.replace(/"/g, '""')
+  if (/^[=+\-@\t\r]/.test(escaped)) {
+    return `"'${escaped}"`
+  }
+  return `"${escaped}"`
 }

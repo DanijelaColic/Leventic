@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import type { FormEvent } from 'react'
 import { useCart } from '../context/CartContext'
 import { calculateShippingSync, calculateShipping } from '../utils/shipping'
@@ -10,6 +10,12 @@ import {
 import { stripOrderPrefix } from '../utils/orderNumberFormat'
 import { parseCartProductId } from '../utils/cartProductId'
 import { CONTACT_EMAIL } from '../lib/siteContact'
+import {
+  cartFingerprintFromItems,
+  clearCheckoutAttempt,
+  getOrCreateCheckoutAttemptKey,
+  rememberCheckoutAttemptKey,
+} from '../utils/checkoutAttempt'
 
 interface CheckoutFormProps {
   onOrderComplete: (orderId: string, accessToken: string) => void
@@ -30,6 +36,9 @@ export default function CheckoutForm({ onOrderComplete }: CheckoutFormProps) {
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [deliveryMethod, setDeliveryMethod] = useState<DeliveryMethod>('delivery')
   const [shippingCost, setShippingCost] = useState(0)
+  // Stabilan ključ po pokušaju (sessionStorage) — zadržava se pri mrežnoj grešci / refreshu
+  const idempotencyKeyRef = useRef<string>('')
+  const cartFingerprintRef = useRef<string>('')
 
   // Učitaj postavke dostave i izračunaj cijenu
   useEffect(() => {
@@ -196,12 +205,23 @@ export default function CheckoutForm({ onOrderComplete }: CheckoutFormProps) {
     error?: string
     details?: string
     code?: string
-    data?: { order_number?: string; access_token?: string }
+    data?: {
+      order_number?: string
+      access_token?: string
+      subtotal?: number
+      shipping_cost?: number
+      total?: number
+      replayed?: boolean
+      email_sent?: boolean
+    }
   }> => {
     try {
       const response = await fetch('/api/orders', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': idempotencyKeyRef.current,
+        },
         body: JSON.stringify(supabaseOrder),
       })
 
@@ -220,6 +240,11 @@ export default function CheckoutForm({ onOrderComplete }: CheckoutFormProps) {
     } catch (networkError) {
       const message =
         networkError instanceof Error ? networkError.message : 'Mrežna greška'
+      // Ključ se NE briše — isti pokušaj se može ponoviti nakon prekida veze
+      rememberCheckoutAttemptKey(
+        idempotencyKeyRef.current,
+        cartFingerprintRef.current,
+      )
       return { ok: false, error: message, code: 'NETWORK_ERROR' }
     }
   }
@@ -289,6 +314,29 @@ export default function CheckoutForm({ onOrderComplete }: CheckoutFormProps) {
               postalCode: formData.postalCode.trim(),
             }
 
+      const lineItems = cart.map((item) => {
+        const { productId, variant } = parseCartProductId(item.product.id)
+        return {
+          productId,
+          productName: item.product.name,
+          variant,
+          quantity: item.quantity,
+          price: Math.round(item.product.price * 100) / 100,
+        }
+      })
+
+      cartFingerprintRef.current = cartFingerprintFromItems(
+        lineItems,
+        deliveryMethod,
+      )
+      idempotencyKeyRef.current = getOrCreateCheckoutAttemptKey(
+        cartFingerprintRef.current,
+      )
+      rememberCheckoutAttemptKey(
+        idempotencyKeyRef.current,
+        cartFingerprintRef.current,
+      )
+
       const buildSupabaseOrder = () => ({
         customer_name: `${customerData.firstName} ${customerData.lastName}`,
         customer_email: customerData.email,
@@ -296,16 +344,7 @@ export default function CheckoutForm({ onOrderComplete }: CheckoutFormProps) {
         customer_address: customerData.address,
         customer_city: customerData.city,
         customer_postal_code: customerData.postalCode,
-        items: cart.map((item) => {
-          const { productId, variant } = parseCartProductId(item.product.id)
-          return {
-            productId,
-            productName: item.product.name,
-            variant,
-            quantity: item.quantity,
-            price: Math.round(item.product.price * 100) / 100,
-          }
-        }),
+        items: lineItems,
         subtotal: Math.round(subtotal * 100) / 100,
         shipping_cost: Math.round(shipping * 100) / 100,
         total: Math.round(total * 100) / 100,
@@ -317,21 +356,46 @@ export default function CheckoutForm({ onOrderComplete }: CheckoutFormProps) {
       let lastApiError: { error?: string; details?: string; code?: string } = {}
       let orderNumber = ''
       let accessToken = ''
+      let emailAlreadySent = false
 
       let apiResult = await submitOrderToApi(buildSupabaseOrder())
 
-      if (!apiResult.ok && apiResult.code === 'DUPLICATE_ORDER') {
+      // Istovremeni zahtjev — kratko pričekaj i ponovi isti ključ
+      if (!apiResult.ok && apiResult.code === 'IDEMPOTENCY_IN_FLIGHT') {
+        await new Promise((r) => setTimeout(r, 800))
         apiResult = await submitOrderToApi(buildSupabaseOrder())
       }
 
       if (apiResult.ok && apiResult.data?.order_number) {
         orderNumber = stripOrderPrefix(apiResult.data.order_number)
         accessToken = apiResult.data.access_token || ''
+        // skip samo ako su OBA emaila već uspjela
+        emailAlreadySent = Boolean(apiResult.data.email_sent)
         orderSavedToDatabase = true
-        console.log('✅ Order successfully saved to database:', orderNumber)
+        rememberCheckoutAttemptKey(
+          idempotencyKeyRef.current,
+          cartFingerprintRef.current,
+          orderNumber,
+        )
       } else {
         lastApiError = apiResult
-        console.error('❌ Failed to save order:', apiResult)
+        console.error('Failed to save order')
+        // NETWORK_ERROR / nepoznat ishod: zadrži ključ. Validacijske greške: novi ključ nije potreban
+        // jer se sadržaj mora ispraviti; fingerprint se mijenja tek s košaricom.
+        if (
+          apiResult.code &&
+          ![
+            'NETWORK_ERROR',
+            'IDEMPOTENCY_IN_FLIGHT',
+            'RPC_UNAVAILABLE',
+          ].includes(apiResult.code)
+        ) {
+          // namjerno ne clearamo session key za mrežu; za payload conflict kupac mora novi pokušaj
+          if (apiResult.code === 'IDEMPOTENCY_KEY_REUSED_DIFFERENT_PAYLOAD') {
+            clearCheckoutAttempt()
+            idempotencyKeyRef.current = ''
+          }
+        }
         await reportCheckoutFailure(
           failurePayload,
           apiResult.code || 'API_ERROR',
@@ -340,55 +404,103 @@ export default function CheckoutForm({ onOrderComplete }: CheckoutFormProps) {
         )
       }
 
+      const finalSubtotal =
+        typeof apiResult.data?.subtotal === 'number'
+          ? apiResult.data.subtotal
+          : Math.round(subtotal * 100) / 100
+      const finalShipping =
+        typeof apiResult.data?.shipping_cost === 'number'
+          ? apiResult.data.shipping_cost
+          : Math.round(shipping * 100) / 100
+      const finalTotal =
+        typeof apiResult.data?.total === 'number'
+          ? apiResult.data.total
+          : Math.round(total * 100) / 100
+
       const order: Order = {
         id: orderNumber,
         orderNumber,
         customer: customerData,
         items: [...cart],
-        subtotal: Math.round(subtotal * 100) / 100,
-        shipping: Math.round(shipping * 100) / 100,
-        total: Math.round(total * 100) / 100,
+        subtotal: finalSubtotal,
+        shipping: finalShipping,
+        total: finalTotal,
         status: 'pending_payment',
         createdAt: new Date().toISOString(),
         paymentReference: orderNumber,
         deliveryMethod,
       }
 
-      const savedLocally = orderNumber ? saveOrder(order) : false
-      if (orderNumber && !savedLocally) {
-        console.warn('CheckoutForm: Could not save order to localStorage (non-critical)')
-      }
+      // localStorage bez email/telefon/adrese (compact u saveOrder)
+      if (orderNumber) saveOrder(order)
 
       if (!orderSavedToDatabase) {
+        const networkHint =
+          lastApiError.code === 'NETWORK_ERROR'
+            ? ' Veza je prekinuta — ako ponovno pošaljete, koristit će se isti zahtjev i neće se kreirati duplikat.'
+            : ''
         await reportCheckoutFailure(
           {
             ...failurePayload,
-            request_payload: buildSupabaseOrder(),
+            request_payload: {
+              item_count: lineItems.length,
+              total: finalTotal,
+            },
           },
           'CHECKOUT_COMPLETE_FAILURE',
-          'Supabase i localStorage oba nisu uspjeli',
+          lastApiError.error || 'Checkout nije uspio',
           { apiError: lastApiError },
         )
         alert(
-          `Došlo je do greške prilikom kreiranja narudžbe. Provjerite internetsku vezu i pokušajte ponovno. Ako problem ostane, kontaktirajte nas na ${CONTACT_EMAIL}.`,
+          `Došlo je do greške prilikom kreiranja narudžbe.${networkHint} Provjerite internetsku vezu i pokušajte ponovno. Ako problem ostane, kontaktirajte nas na ${CONTACT_EMAIL}.`,
         )
         return
       }
 
-      try {
-        await fetch('/api/send-order-confirmation', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...order, accessToken }),
-        })
-      } catch (emailError) {
-        console.error('Error sending order confirmation email:', emailError)
+      // Ne šalji email ponovno ako je već označen kao poslan (replay)
+      let emailOk = emailAlreadySent
+      if (!emailAlreadySent) {
+        try {
+          const emailRes = await fetch('/api/send-order-confirmation', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              id: orderNumber,
+              accessToken,
+              idempotencyKey: idempotencyKeyRef.current,
+              skipEmail: false,
+            }),
+          })
+          const emailData = await emailRes.json().catch(() => ({}))
+          // success = oba kanala; djelomičan uspjeh zadržava ključ za retry samo neuspjelog
+          emailOk =
+            emailRes.ok &&
+            Boolean(emailData.success) &&
+            Boolean(emailData.customer_email_sent) &&
+            Boolean(emailData.admin_email_sent)
+        } catch {
+          emailOk = false
+          console.error('Error sending order confirmation email')
+        }
       }
 
       try {
         clearCart()
       } catch {
         // non-critical
+      }
+
+      if (emailOk) {
+        // Potpuni uspjeh → novi namjerni checkout dobiva novi ključ
+        clearCheckoutAttempt()
+        idempotencyKeyRef.current = ''
+      } else {
+        // Order postoji, email nije — zadrži ključ za siguran oporavak (replay + resend)
+        rememberCheckoutAttemptKey(
+          idempotencyKeyRef.current,
+          cartFingerprintRef.current,
+          orderNumber,
+        )
       }
 
       onOrderComplete(orderNumber, accessToken)

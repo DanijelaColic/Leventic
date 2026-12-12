@@ -1,9 +1,12 @@
 import { createClient } from '@supabase/supabase-js'
 
-// Provjera environment varijabli
-const supabaseUrl = import.meta.env.PUBLIC_SUPABASE_URL
-const supabaseAnonKey = import.meta.env.PUBLIC_SUPABASE_ANON_KEY
-const supabaseServiceRoleKey = import.meta.env.SUPABASE_SERVICE_ROLE_KEY
+// Provjera environment varijabli (podrška za Astro runtime i Node testove)
+const metaEnv = (import.meta as ImportMeta & { env?: Record<string, string> }).env
+const supabaseUrl = metaEnv?.PUBLIC_SUPABASE_URL || process.env.PUBLIC_SUPABASE_URL
+const supabaseAnonKey =
+  metaEnv?.PUBLIC_SUPABASE_ANON_KEY || process.env.PUBLIC_SUPABASE_ANON_KEY
+const supabaseServiceRoleKey =
+  metaEnv?.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY
 
 // Provjeri da li su environment varijable postavljene
 if (!supabaseUrl || !supabaseAnonKey) {

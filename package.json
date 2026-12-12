@@ -12,7 +12,8 @@
     "preview": "astro preview",
     "astro": "astro",
     "seed:products": "node --import tsx scripts/seed-products.ts",
-    "check:env": "node scripts/check-env.js"
+    "check:env": "node scripts/check-env.js",
+    "test:security": "node --import tsx --test scripts/security-phase2.test.ts"
   },
   "dependencies": {
     "@astrojs/react": "^4.0.0",
